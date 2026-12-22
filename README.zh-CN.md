@@ -68,6 +68,11 @@ bash installer/build-macos.sh
 ```
 产物位于 `dist/WinDroidAssistant.app`。若本机未安装 `adb`，脚本会自动下载官方 `platform-tools-latest-darwin.zip` 并将 `adb` 与 `lib64/libc++.dylib` 内置进 `Contents/MacOS/`。
 
+> **macOS 首次打开提示**：Release 包使用 ad-hoc 签名（未进行 Apple Developer 付费公证）。若通过浏览器下载后提示「已损坏，无法打开」或无法验证开发者，请在终端执行一次：
+> ```bash
+> xattr -cr /Applications/WinDroidAssistant.app
+> ```
+
 ### ADB 查找顺序
 1. 显式配置路径
 2. 环境变量 `WINADB_ADB`

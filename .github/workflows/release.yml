@@ -45,7 +45,7 @@ jobs:
         run: |
           chmod +x installer/build-macos.sh
           bash installer/build-macos.sh
-          cd dist && zip -r -y WinDroidAssistant-macos-arm64.zip WinDroidAssistant.app
+          cd dist && ditto -c -k --sequesterRsrc --keepParent WinDroidAssistant.app WinDroidAssistant-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macos-app

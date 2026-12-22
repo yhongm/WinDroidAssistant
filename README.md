@@ -69,6 +69,11 @@ bash installer/build-macos.sh
 ```
 Output: `dist/WinDroidAssistant.app`. Automatically bundles local `adb` or downloads Google's official `platform-tools-latest-darwin.zip` (including `lib64/libc++.dylib`) into `Contents/MacOS/`.
 
+> **macOS first launch note**: Release builds are ad-hoc signed (not notarized with a paid Apple Developer ID). If macOS Gatekeeper reports that the app cannot be opened or is damaged after downloading from a browser, run:
+> ```bash
+> xattr -cr /Applications/WinDroidAssistant.app
+> ```
+
 ### ADB Resolution Order
 1. Explicit configured path
 2. `WINADB_ADB` environment variable

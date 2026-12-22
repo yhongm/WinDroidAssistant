@@ -96,5 +96,16 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "[4/4] Done: $APP_DIR"
+echo "[4/4] Ad-hoc sign and verify ${APP_NAME}.app..."
+if command -v codesign >/dev/null; then
+    if [[ -d "$MACOS_DIR/lib64" ]]; then
+        find "$MACOS_DIR/lib64" -type f -name "*.dylib" -exec codesign --force --sign - {} \;
+    fi
+    codesign --force --sign - "$MACOS_DIR/adb"
+    codesign --force --sign - "$MACOS_DIR/WinDroidAssistant"
+    codesign --force --sign - "$APP_DIR"
+    codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+fi
+
+echo "Done: $APP_DIR"
 ls -lh "$MACOS_DIR"

@@ -100,9 +100,9 @@ impl WinAdbApp {
                     ui.separator();
                     ui.hyperlink_to(
                         RichText::new("by yhongm").small().color(ACCENT),
-                        "https://github.com/yhongm",
+                        "https://github.com/yhongm/WinDroidAssistant",
                     )
-                    .on_hover_text("访问 GitHub: https://github.com/yhongm");
+                    .on_hover_text("https://github.com/yhongm/WinDroidAssistant");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let adb = if self.adb_version.is_empty() {

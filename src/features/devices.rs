@@ -324,9 +324,9 @@ impl WinAdbApp {
                         ui.vertical_centered(|ui| {
                             ui.hyperlink_to(
                                 RichText::new("author:yhongm").small().color(MUTED),
-                                "https://github.com/yhongm",
+                                "https://github.com/yhongm/WinDroidAssistant",
                             )
-                            .on_hover_text("访问 GitHub: https://github.com/yhongm");
+                            .on_hover_text("https://github.com/yhongm/WinDroidAssistant");
                         });
                     });
             });

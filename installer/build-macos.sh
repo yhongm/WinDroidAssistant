@@ -92,6 +92,14 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>WinDroidAssistant needs local network access to discover and connect to Android devices over wireless ADB.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_adb-tls-connect._tcp</string>
+        <string>_adb-tls-pairing._tcp</string>
+        <string>_adb._tcp</string>
+    </array>
 </dict>
 </plist>
 EOF

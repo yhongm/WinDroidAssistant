@@ -21,7 +21,12 @@ pub(crate) fn configure_command(command: &mut Command) {
     command.creation_flags(0x0800_0000);
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn configure_command(command: &mut Command) {
+    command.env("ADB_MDNS_OPENSCREEN", "1");
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn configure_command(_: &mut Command) {}
 
 pub(crate) async fn run_bounded(

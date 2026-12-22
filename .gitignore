@@ -1,0 +1,10 @@
+/target/
+/dist/
+/screenshots/
+/design-demos/
+*.log
+*.pdb
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

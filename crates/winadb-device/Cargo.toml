@@ -1,0 +1,19 @@
+[package]
+name = "winadb-device"
+description = "WinADB 内部设备发现与连接管理：USB、无线、配对、mDNS 与状态跟踪。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+winadb-adb.workspace = true
+winadb-domain.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[lints]
+workspace = true

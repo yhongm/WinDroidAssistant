@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install NSIS
+        run: choco install nsis -y
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+          if (-not (Test-Path "$env:ANDROID_HOME\platform-tools\adb.exe")) {
+            Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "$env:TEMP\pt.zip"
+            Expand-Archive -Path "$env:TEMP\pt.zip" -DestinationPath "$env:TEMP\pt" -Force
+            $env:PATH = "$env:TEMP\pt\platform-tools;$env:PATH"
+          }
+          powershell -File installer/build-installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*-Setup.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Build macOS app bundle
+        run: |
+          chmod +x installer/build-macos.sh
+          bash installer/build-macos.sh
+          cd dist && zip -r -y WinDroidAssistant-macos-arm64.zip WinDroidAssistant.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: dist/WinDroidAssistant-macos-arm64.zip
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*-Setup.exe
+            artifacts/*.zip

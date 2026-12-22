@@ -1,0 +1,11 @@
+mod apps;
+mod devices;
+mod dialogs;
+mod files;
+mod info;
+mod logcat;
+mod mirror;
+mod mirror_input;
+mod shell;
+mod topbar;
+mod workspace;

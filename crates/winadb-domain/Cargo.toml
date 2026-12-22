@@ -1,0 +1,18 @@
+[package]
+name = "winadb-domain"
+description = "WinADB 内部领域类型：设备序列号、端点、应用记录、布局快照与错误码。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

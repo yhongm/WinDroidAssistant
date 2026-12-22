@@ -1,0 +1,20 @@
+[package]
+name = "winadb-scrcpy"
+description = "WinADB 内部 scrcpy 投屏：会话规划、协议拆包、控制消息与 H.264 解码。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+winadb-domain.workspace = true
+mp4.workspace = true
+openh264.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/winadb-domain",
+    "crates/winadb-adb",
+    "crates/winadb-device",
+    "crates/winadb-scrcpy",
+]
+
+[workspace.package]
+version = "0.8.17"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.90"
+
+[workspace.dependencies]
+async-trait = "0.1.91"
+winadb-adb = { path = "crates/winadb-adb" }
+winadb-device = { path = "crates/winadb-device" }
+winadb-domain = { path = "crates/winadb-domain" }
+winadb-scrcpy = { path = "crates/winadb-scrcpy" }
+flate2 = "1.1.9"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+mp4 = "0.14.0"
+openh264 = "0.9.8"
+quick-xml = "0.38.3"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.10.9"
+thiserror = "2.0.17"
+tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7.18", features = ["rt"] }
+tracing = "0.1.44"
+uuid = { version = "1.24.0", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[package]
+name = "WinDroidAssistant"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+authors = ["yhongm <yhongmll@gmail.com>"]
+repository = "https://github.com/yhongm/WinDroidAssistant"
+homepage = "https://github.com/yhongm/WinDroidAssistant"
+description = "Desktop assistant for Android remote mirroring, control, file transfer, apps, logcat and shell over ADB."
+
+[dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+serde.workspace = true
+serde_json.workspace = true
+winadb-adb.workspace = true
+winadb-device.workspace = true
+winadb-domain.workspace = true
+winadb-scrcpy.workspace = true
+image.workspace = true
+rfd = "0.15.4"
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.22", features = ["env-filter", "fmt"] }
+
+[lints]
+workspace = true

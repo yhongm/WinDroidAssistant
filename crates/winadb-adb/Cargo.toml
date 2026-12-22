@@ -1,0 +1,20 @@
+[package]
+name = "winadb-adb"
+description = "WinADB 内部 ADB 客户端：传输、shell、文件传输、logcat、截图与进程检查。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+winadb-domain.workspace = true
+flate2.workspace = true
+image.workspace = true
+quick-xml.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

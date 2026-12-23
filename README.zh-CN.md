@@ -8,6 +8,17 @@
 
 ---
 
+## 程序截图
+
+### Windows 端
+![WinDroidAssistant Windows 截图](assets/screenshots/windows-main.jpg)
+
+### macOS 端（英文界面与截图预览）
+![WinDroidAssistant macOS 英文界面截图](assets/screenshots/macos-main.jpg)
+
+### macOS 端（中文界面与关于弹窗）
+![WinDroidAssistant macOS 中文界面截图](assets/screenshots/macos-about-zh.jpg)
+
 ## 功能特性
 
 - **设备管理与无线调试**
@@ -60,7 +71,7 @@ cargo build --release -p WinDroidAssistant
 ```powershell
 powershell -File installer/build-installer.ps1
 ```
-产物位于 `dist/WinDroidAssistant-0.1.0-Setup.exe`，已内置 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll` 与图标资源。
+产物位于 `dist/WinDroidAssistant-0.1.1-Setup.exe`，已内置 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll` 与图标资源。
 
 ### 打包 macOS 应用（`.app`）
 ```bash

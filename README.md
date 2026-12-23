@@ -8,6 +8,17 @@ A lightweight desktop assistant built with Rust (`egui` / `eframe` + `tokio`) fo
 
 ---
 
+## Screenshots
+
+### Windows
+![WinDroidAssistant on Windows](assets/screenshots/windows-main.jpg)
+
+### macOS (English UI & Apps Panel)
+![WinDroidAssistant on macOS (English UI)](assets/screenshots/macos-main.jpg)
+
+### macOS (Chinese UI & About Dialog)
+![WinDroidAssistant on macOS (Chinese UI & About)](assets/screenshots/macos-about-zh.jpg)
+
 ## Features
 
 - **Device Connection & Wireless Debugging**
@@ -61,7 +72,7 @@ cargo build --release -p WinDroidAssistant
 ```powershell
 powershell -File installer/build-installer.ps1
 ```
-Output: `dist/WinDroidAssistant-0.1.0-Setup.exe` (bundles `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, and icon).
+Output: `dist/WinDroidAssistant-0.1.1-Setup.exe` (bundles `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, and icon).
 
 ### macOS App Bundle (`.app`)
 ```bash

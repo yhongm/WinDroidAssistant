@@ -13,11 +13,8 @@ A lightweight desktop assistant built with Rust (`egui` / `eframe` + `tokio`) fo
 ### Windows
 ![WinDroidAssistant on Windows](assets/screenshots/windows-main.jpg)
 
-### macOS (English UI & Apps Panel)
-![WinDroidAssistant on macOS (English UI)](assets/screenshots/macos-main.jpg)
-
-### macOS (Chinese UI & About Dialog)
-![WinDroidAssistant on macOS (Chinese UI & About)](assets/screenshots/macos-about-zh.jpg)
+### macOS
+![WinDroidAssistant on macOS](assets/screenshots/macos-main.jpg)
 
 ## Features
 

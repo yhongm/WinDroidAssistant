@@ -13,11 +13,8 @@
 ### Windows 端
 ![WinDroidAssistant Windows 截图](assets/screenshots/windows-main.jpg)
 
-### macOS 端（英文界面与截图预览）
-![WinDroidAssistant macOS 英文界面截图](assets/screenshots/macos-main.jpg)
-
-### macOS 端（中文界面与关于弹窗）
-![WinDroidAssistant macOS 中文界面截图](assets/screenshots/macos-about-zh.jpg)
+### macOS 端
+![WinDroidAssistant macOS 截图](assets/screenshots/macos-main.jpg)
 
 ## 功能特性
 

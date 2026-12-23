@@ -10,12 +10,12 @@ const RIGHT_PANEL_DEFAULT_W: f32 = 520.0;
 const RIGHT_PANEL_MIN_W: f32 = 260.0;
 const RIGHT_PANEL_MAX_W: f32 = 920.0;
 
-const WORKSPACE_TABS: [(WorkspaceTab, Icon, &str); 5] = [
-    (WorkspaceTab::Files, Icon::Folder, "文件管理"),
-    (WorkspaceTab::Apps, Icon::Apps, "应用管理"),
-    (WorkspaceTab::Logcat, Icon::Logcat, "实时日志"),
-    (WorkspaceTab::Shell, Icon::Terminal, "终端命令"),
-    (WorkspaceTab::Info, Icon::Info, "设备信息"),
+const WORKSPACE_TABS: [(WorkspaceTab, Icon, &str, &str); 5] = [
+    (WorkspaceTab::Files, Icon::Folder, "文件管理", "Files"),
+    (WorkspaceTab::Apps, Icon::Apps, "应用管理", "Apps"),
+    (WorkspaceTab::Logcat, Icon::Logcat, "实时日志", "Logcat"),
+    (WorkspaceTab::Shell, Icon::Terminal, "终端命令", "Shell"),
+    (WorkspaceTab::Info, Icon::Info, "设备信息", "Info"),
 ];
 
 impl WinAdbApp {
@@ -43,18 +43,26 @@ impl WinAdbApp {
                 ui.set_max_width(inner_w);
 
                 // 顶部 Tab 切换栏
+                let lang = self.language;
                 let tab_compact =
                     layout::is_compact(self.compact_ui, inner_w, layout::WORKSPACE_COMPACT_W);
                 aligned_row(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if (self.mirror_running || self.mirror_connecting)
-                        && icon_button(ui, Icon::CollapseRight, "收起", tab_compact, None)
-                            .on_hover_text("折叠右侧工作区")
-                            .clicked()
+                        && icon_button(
+                            ui,
+                            Icon::CollapseRight,
+                            lang.tr("收起", "Hide"),
+                            tab_compact,
+                            None,
+                        )
+                        .on_hover_text(lang.tr("折叠右侧工作区", "Collapse workspace"))
+                        .clicked()
                     {
                         self.show_right_workspace = false;
                     }
-                    for (tab, icon, label) in WORKSPACE_TABS {
+                    for (tab, icon, zh_label, en_label) in WORKSPACE_TABS {
+                        let label = lang.tr(zh_label, en_label);
                         let selected = self.active_tab == tab;
                         let style = IconButtonStyle {
                             icon_only: tab_compact,

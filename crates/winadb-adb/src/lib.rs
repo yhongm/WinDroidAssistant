@@ -1,7 +1,5 @@
 mod application;
-mod application_icon;
 mod files;
-mod layout;
 mod logcat;
 mod probe;
 mod process;
@@ -20,13 +18,11 @@ use std::{
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 use winadb_domain::{
-    AdbEndpoint, ApplicationDetails, ApplicationIconData, ApplicationRecord, BridgeError,
-    DeviceCapabilities, DeviceDescriptor, DeviceOverview, DeviceSerial, ErrorCode, LayoutSnapshot,
-    MdnsService, OverwritePolicy, PackageName, PerformanceMetrics, ProcessInfo, RemoteFileEntry,
-    RemotePath, ShellSize,
+    AdbEndpoint, ApplicationDetails, ApplicationRecord, BridgeError, DeviceCapabilities,
+    DeviceDescriptor, DeviceOverview, DeviceSerial, ErrorCode, MdnsService, OverwritePolicy,
+    PackageName, PerformanceMetrics, ProcessInfo, RemoteFileEntry, RemotePath, ShellSize,
 };
 
-pub use layout::parse_hierarchy;
 pub use logcat::{
     LogcatFilter, LogcatLevel, ThreadtimeLine, filter_log_text, line_matches,
     package_pid_arguments, parse_package_pids, parse_ps_package_pids, parse_threadtime,
@@ -188,14 +184,6 @@ pub trait AdbTransport: Send + Sync {
     ) -> Result<(), BridgeError>;
     /// Send one key event to the device (`input keyevent <code>`).
     async fn send_key_event(&self, serial: &DeviceSerial, keycode: u32) -> Result<(), BridgeError>;
-    /// Best-effort launcher icon; `Ok(None)` means "no extractable icon"
-    /// (device offline, parse failure, unsupported resource shape, …) and
-    /// the UI falls back to a generated tile.
-    async fn application_icon(
-        &self,
-        serial: &DeviceSerial,
-        package: &PackageName,
-    ) -> Result<Option<ApplicationIconData>, BridgeError>;
     async fn performance_metrics(
         &self,
         serial: &DeviceSerial,
@@ -246,8 +234,6 @@ pub trait AdbTransport: Send + Sync {
     /// Opens a streaming `logcat` session; the returned handle behaves like a
     /// shell handle (output channel, cancellation) and lives until dropped.
     async fn start_logcat(&self, serial: &DeviceSerial) -> Result<ShellSessionHandle, BridgeError>;
-    /// Dumps the active window's view hierarchy via `uiautomator`.
-    async fn dump_layout(&self, serial: &DeviceSerial) -> Result<LayoutSnapshot, BridgeError>;
     /// Lists abstract sockets whose names mention `devtools_remote`.
     async fn list_webview_sockets(&self, serial: &DeviceSerial)
     -> Result<Vec<String>, BridgeError>;
@@ -618,15 +604,6 @@ impl AdbTransport for ProcessAdbTransport {
         .map(|_| ())
     }
 
-    async fn application_icon(
-        &self,
-        serial: &DeviceSerial,
-        package: &PackageName,
-    ) -> Result<Option<ApplicationIconData>, BridgeError> {
-        application_icon::extract_application_icon(&self.executable, serial, package, self.timeout)
-            .await
-    }
-
     async fn performance_metrics(
         &self,
         serial: &DeviceSerial,
@@ -733,10 +710,6 @@ impl AdbTransport for ProcessAdbTransport {
 
     async fn start_logcat(&self, serial: &DeviceSerial) -> Result<ShellSessionHandle, BridgeError> {
         logcat::start_logcat(self.executable.clone(), serial)
-    }
-
-    async fn dump_layout(&self, serial: &DeviceSerial) -> Result<LayoutSnapshot, BridgeError> {
-        layout::dump_layout(&self.executable, serial, self.timeout).await
     }
 
     async fn list_webview_sockets(

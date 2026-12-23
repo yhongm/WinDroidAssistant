@@ -8,9 +8,23 @@ use crate::theme::{MUTED, aligned_row};
 
 impl WinAdbApp {
     pub(crate) fn draw_info_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.language;
         aligned_row(ui, |ui| {
-            ui.label(RichText::new("设备硬件与系统详细参数").color(MUTED));
-            if icon_button(ui, Icon::Refresh, "刷新信息", self.compact_ui, None).clicked() {
+            ui.label(
+                RichText::new(
+                    lang.tr("设备硬件与系统详细参数", "Device Hardware & System Details"),
+                )
+                .color(MUTED),
+            );
+            if icon_button(
+                ui,
+                Icon::Refresh,
+                lang.tr("刷新信息", "Refresh"),
+                self.compact_ui,
+                None,
+            )
+            .clicked()
+            {
                 self.send(Command::LoadOverview);
             }
         });
@@ -20,27 +34,47 @@ impl WinAdbApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if let Some(overview) = &self.overview {
-                    info_row(ui, "型号", overview.model.as_deref());
-                    info_row(ui, "厂商", overview.manufacturer.as_deref());
-                    info_row(ui, "品牌", overview.brand.as_deref());
-                    info_row(ui, "序列号", Some(overview.serial.as_str()));
-                    info_row(ui, "Android 版本", overview.android_version.as_deref());
+                    info_row(ui, lang.tr("型号", "Model"), overview.model.as_deref());
                     info_row(
                         ui,
-                        "API 级别",
+                        lang.tr("厂商", "Manufacturer"),
+                        overview.manufacturer.as_deref(),
+                    );
+                    info_row(ui, lang.tr("品牌", "Brand"), overview.brand.as_deref());
+                    info_row(
+                        ui,
+                        lang.tr("序列号", "Serial"),
+                        Some(overview.serial.as_str()),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("Android 版本", "Android Version"),
+                        overview.android_version.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("API 级别", "API Level"),
                         overview.api_level.map(|level| level.to_string()).as_deref(),
                     );
-                    info_row(ui, "CPU 架构 (ABI)", overview.abi.as_deref());
-                    info_row(ui, "内核版本", overview.kernel_version.as_deref());
-                    info_row(ui, "SoC 芯片", overview.soc.as_deref());
                     info_row(
                         ui,
-                        "CPU 核心数",
+                        lang.tr("CPU 架构 (ABI)", "CPU ABI"),
+                        overview.abi.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("内核版本", "Kernel"),
+                        overview.kernel_version.as_deref(),
+                    );
+                    info_row(ui, lang.tr("SoC 芯片", "SoC"), overview.soc.as_deref());
+                    info_row(
+                        ui,
+                        lang.tr("CPU 核心数", "CPU Cores"),
                         overview.cpu_cores.map(|cores| cores.to_string()).as_deref(),
                     );
                     info_row(
                         ui,
-                        "当前电量",
+                        lang.tr("当前电量", "Battery"),
                         overview
                             .battery_percent
                             .map(|percent| format!("{percent}%"))
@@ -48,7 +82,7 @@ impl WinAdbApp {
                     );
                     info_row(
                         ui,
-                        "运行内存",
+                        lang.tr("运行内存", "Memory"),
                         overview.memory_total_kib.map(format_kib).as_deref(),
                     );
                     if let (Some(used), Some(total)) =
@@ -56,21 +90,52 @@ impl WinAdbApp {
                     {
                         info_row(
                             ui,
-                            "内部存储",
+                            lang.tr("内部存储", "Storage"),
                             Some(&format!("{} / {}", format_kib(used), format_kib(total))),
                         );
                     }
-                    info_row(ui, "物理分辨率", overview.screen_physical.as_deref());
-                    info_row(ui, "覆盖分辨率", overview.screen_override.as_deref());
-                    info_row(ui, "屏幕密度 (DPI)", overview.screen_density.as_deref());
-                    info_row(ui, "字体缩放", overview.font_scale.as_deref());
-                    info_row(ui, "Wi-Fi 网络", overview.wifi_ssid.as_deref());
-                    info_row(ui, "IP 地址", overview.ip_address.as_deref());
-                    info_row(ui, "MAC 地址", overview.mac_address.as_deref());
+                    info_row(
+                        ui,
+                        lang.tr("物理分辨率", "Physical Size"),
+                        overview.screen_physical.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("覆盖分辨率", "Override Size"),
+                        overview.screen_override.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("屏幕密度 (DPI)", "Density (DPI)"),
+                        overview.screen_density.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("字体缩放", "Font Scale"),
+                        overview.font_scale.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("Wi-Fi 网络", "Wi-Fi"),
+                        overview.wifi_ssid.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("IP 地址", "IP Address"),
+                        overview.ip_address.as_deref(),
+                    );
+                    info_row(
+                        ui,
+                        lang.tr("MAC 地址", "MAC Address"),
+                        overview.mac_address.as_deref(),
+                    );
                 } else {
                     ui.label(
-                        RichText::new("选择在线设备后显示型号、电量、存储与分辨率详情。")
-                            .color(MUTED),
+                        RichText::new(lang.tr(
+                            "选择在线设备后显示型号、电量、存储与分辨率详情。",
+                            "Select an online device to view model, battery, storage, and display details.",
+                        ))
+                        .color(MUTED),
                     );
                 }
             });

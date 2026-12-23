@@ -2,7 +2,7 @@ Unicode true
 SetCompressor /SOLID lzma
 
 !define APP_NAME "WinDroidAssistant"
-!define APP_VERSION "0.1.0"
+!define APP_VERSION "0.1.1"
 !define APP_PUBLISHER "yhongm"
 !define APP_URL "https://github.com/yhongm"
 !define APP_EXE "WinDroidAssistant.exe"

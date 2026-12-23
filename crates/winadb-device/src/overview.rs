@@ -28,9 +28,9 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use winadb_adb::ShellSessionHandle;
     use winadb_domain::{
-        AdbEndpoint, ApplicationDetails, ApplicationIconData, ApplicationRecord, DeviceDescriptor,
-        DeviceState, LayoutSnapshot, MdnsService, OverwritePolicy, PackageName, PerformanceMetrics,
-        ProcessInfo, RemoteFileEntry, RemotePath, ShellSize,
+        AdbEndpoint, ApplicationDetails, ApplicationRecord, DeviceDescriptor, DeviceState,
+        MdnsService, OverwritePolicy, PackageName, PerformanceMetrics, ProcessInfo,
+        RemoteFileEntry, RemotePath, ShellSize,
     };
 
     use super::*;
@@ -142,13 +142,6 @@ mod tests {
         ) -> Result<(), BridgeError> {
             Err(unused())
         }
-        async fn application_icon(
-            &self,
-            _serial: &DeviceSerial,
-            _package: &PackageName,
-        ) -> Result<Option<ApplicationIconData>, BridgeError> {
-            Err(unused())
-        }
         async fn performance_metrics(
             &self,
             _serial: &DeviceSerial,
@@ -218,9 +211,6 @@ mod tests {
             &self,
             _serial: &DeviceSerial,
         ) -> Result<ShellSessionHandle, BridgeError> {
-            Err(unused())
-        }
-        async fn dump_layout(&self, _serial: &DeviceSerial) -> Result<LayoutSnapshot, BridgeError> {
             Err(unused())
         }
         async fn list_webview_sockets(

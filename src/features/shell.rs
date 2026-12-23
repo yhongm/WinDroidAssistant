@@ -9,17 +9,34 @@ use crate::theme::{ACCENT, aligned_row};
 impl WinAdbApp {
     pub(crate) fn draw_shell_panel(&mut self, ui: &mut egui::Ui) {
         let compact = self.compact_ui;
+        let lang = self.language;
         aligned_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if icon_button(ui, Icon::Link, "连接终端", compact, Some(ACCENT)).clicked() {
+            if icon_button(
+                ui,
+                Icon::Link,
+                lang.tr("连接终端", "Connect"),
+                compact,
+                Some(ACCENT),
+            )
+            .clicked()
+            {
                 self.send(Command::StartShell);
                 self.shell_connected = true;
             }
-            if icon_button(ui, Icon::Unlink, "断开", compact, None).clicked() {
+            if icon_button(
+                ui,
+                Icon::Unlink,
+                lang.tr("断开", "Disconnect"),
+                compact,
+                None,
+            )
+            .clicked()
+            {
                 self.send(Command::StopShell);
                 self.shell_connected = false;
             }
-            if icon_button(ui, Icon::Clear, "清屏", compact, None).clicked() {
+            if icon_button(ui, Icon::Clear, lang.tr("清屏", "Clear"), compact, None).clicked() {
                 self.shell_log.clear();
             }
         });
@@ -48,9 +65,13 @@ impl WinAdbApp {
                     .desired_width(input_w)
                     .min_size(Vec2::new(input_w, CTRL_HEIGHT))
                     .font(egui::TextStyle::Monospace)
-                    .hint_text("输入 adb shell 命令后按回车执行…"),
+                    .hint_text(lang.tr(
+                        "输入 adb shell 命令后按回车执行…",
+                        "Type an adb shell command and press Enter…",
+                    )),
             );
-            let submit = icon_button(ui, Icon::Send, "执行", compact, None).clicked()
+            let submit = icon_button(ui, Icon::Send, lang.tr("执行", "Run"), compact, None)
+                .clicked()
                 || (response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)));
             if submit && !self.shell_input.trim().is_empty() {
                 self.shell_connected = true;

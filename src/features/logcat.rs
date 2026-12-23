@@ -10,28 +10,42 @@ use crate::theme::{ACCENT, MUTED, aligned_wrap_row};
 impl WinAdbApp {
     pub(crate) fn draw_logcat_panel(&mut self, ui: &mut egui::Ui) {
         let compact = self.compact_ui;
+        let lang = self.language;
         aligned_wrap_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if self.logcat_running {
-                if icon_button(ui, Icon::Stop, "停止采集", compact, None).clicked() {
+                if icon_button(ui, Icon::Stop, lang.tr("停止采集", "Stop"), compact, None).clicked()
+                {
                     self.send(Command::StopLogcat);
                     self.logcat_running = false;
                 }
-            } else if icon_button(ui, Icon::Play, "开始采集", compact, Some(ACCENT)).clicked() {
+            } else if icon_button(
+                ui,
+                Icon::Play,
+                lang.tr("开始采集", "Start"),
+                compact,
+                Some(ACCENT),
+            )
+            .clicked()
+            {
                 self.send(Command::StartLogcat);
                 self.logcat_running = true;
             }
-            if icon_button(ui, Icon::Clear, "清空", compact, None).clicked() {
+            if icon_button(ui, Icon::Clear, lang.tr("清空", "Clear"), compact, None).clicked() {
                 self.logcat.clear();
                 self.logcat_version = self.logcat_version.wrapping_add(1);
                 self.logcat_cached.clear();
             }
             ui.separator();
-            ui.label(RichText::new("级别:").small().color(MUTED));
+            ui.label(
+                RichText::new(lang.tr("级别:", "Level:"))
+                    .small()
+                    .color(MUTED),
+            );
             for (level, label) in [
-                (LogLevelFilter::All, "全部"),
+                (LogLevelFilter::All, lang.tr("全部", "All")),
                 (LogLevelFilter::WarnUp, "Warn+"),
-                (LogLevelFilter::ErrorOnly, "仅Error"),
+                (LogLevelFilter::ErrorOnly, lang.tr("仅Error", "Error")),
             ] {
                 if ui
                     .selectable_label(self.logcat_level == level, label)
@@ -43,14 +57,18 @@ impl WinAdbApp {
             let search_w = (ui.available_width() - 10.0).clamp(120.0, 260.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.logcat_filter)
-                    .hint_text("关键字")
+                    .hint_text(lang.tr("关键字", "Keyword"))
                     .desired_width(search_w)
                     .min_size(Vec2::new(search_w, CTRL_HEIGHT)),
             );
         });
         aligned_wrap_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new("包名").small().color(MUTED));
+            ui.label(
+                RichText::new(lang.tr("包名", "Package"))
+                    .small()
+                    .color(MUTED),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut self.logcat_package)
                     .hint_text("com.example.app")
@@ -67,10 +85,15 @@ impl WinAdbApp {
             self.refresh_logcat_pids();
             if !self.logcat_package.trim().is_empty() {
                 let hint = if self.logcat_pids.is_empty() {
-                    "未解析到进程，按日志文本匹配".to_owned()
+                    lang.tr(
+                        "未解析到进程，按日志文本匹配",
+                        "No PID resolved; matching log text",
+                    )
+                    .to_owned()
                 } else {
                     format!(
-                        "进程 {}",
+                        "{} {}",
+                        lang.tr("进程", "PID"),
                         self.logcat_pids
                             .iter()
                             .map(u32::to_string)
@@ -120,11 +143,17 @@ impl WinAdbApp {
                 let mut placeholder;
                 let view: &mut String = if self.logcat_cached.is_empty() {
                     placeholder = if needs_filter && !self.logcat.is_empty() {
-                        "没有符合过滤条件的日志。".to_owned()
+                        lang.tr("没有符合过滤条件的日志。", "No log lines match the filter.")
+                            .to_owned()
                     } else if self.logcat_running {
-                        "等待设备日志输出…".to_owned()
+                        lang.tr("等待设备日志输出…", "Waiting for device logs…")
+                            .to_owned()
                     } else {
-                        "点击「开始采集」接收实时 Logcat 日志。".to_owned()
+                        lang.tr(
+                            "点击「开始采集」接收实时 Logcat 日志。",
+                            "Click \"Start\" to stream live Logcat logs.",
+                        )
+                        .to_owned()
                     };
                     &mut placeholder
                 } else {

@@ -10,19 +10,31 @@ use crate::theme::{ACCENT, DANGER, MUTED, aligned_row, aligned_wrap_row};
 impl WinAdbApp {
     pub(crate) fn draw_apps_panel(&mut self, ui: &mut egui::Ui) {
         let compact = self.compact_ui;
+        let lang = self.language;
         aligned_wrap_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.add(
                 egui::TextEdit::singleline(&mut self.app_filter)
-                    .hint_text("搜索过滤包名…")
+                    .hint_text(lang.tr("搜索过滤包名…", "Filter package name…"))
                     .desired_width(220.0)
                     .min_size(Vec2::new(220.0, CTRL_HEIGHT)),
             );
-            ui.checkbox(&mut self.hide_system_apps, "隐藏系统应用");
-            if icon_button(ui, Icon::Refresh, "刷新", compact, None).clicked() {
+            ui.checkbox(
+                &mut self.hide_system_apps,
+                lang.tr("隐藏系统应用", "Hide system apps"),
+            );
+            if icon_button(ui, Icon::Refresh, lang.tr("刷新", "Refresh"), compact, None).clicked()
+            {
                 self.send(Command::ListApps);
             }
-            if icon_button(ui, Icon::Upload, "安装 APK", compact, None).clicked()
+            if icon_button(
+                ui,
+                Icon::Upload,
+                lang.tr("安装 APK", "Install APK"),
+                compact,
+                None,
+            )
+            .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("APK", &["apk"])
                     .pick_file()
@@ -43,9 +55,12 @@ impl WinAdbApp {
 
         ui.add_space(2.0);
         ui.label(
-            RichText::new(format!("共 {} 个匹配应用", filtered.len()))
-                .small()
-                .color(MUTED),
+            RichText::new(match lang {
+                crate::app::Language::Zh => format!("共 {} 个匹配应用", filtered.len()),
+                crate::app::Language::En => format!("{} matching apps", filtered.len()),
+            })
+            .small()
+            .color(MUTED),
         );
         ui.add_space(2.0);
 
@@ -69,7 +84,10 @@ impl WinAdbApp {
                                     ui.set_max_width(pkg_w);
                                     let label_owned;
                                     let label = if app.disabled {
-                                        label_owned = format!("{package}  [已冻结]");
+                                        label_owned = format!(
+                                            "{package}  {}",
+                                            lang.tr("[已冻结]", "[Disabled]")
+                                        );
                                         label_owned.as_str()
                                     } else {
                                         package
@@ -90,12 +108,26 @@ impl WinAdbApp {
                             );
                             aligned_row(ui, |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
-                                if icon_button(ui, Icon::Play, "启动", compact, Some(ACCENT))
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    Icon::Play,
+                                    lang.tr("启动", "Launch"),
+                                    compact,
+                                    Some(ACCENT),
+                                )
+                                .clicked()
                                 {
                                     action = Some((true, app.package.clone()));
                                 }
-                                if icon_button(ui, Icon::Stop, "停止", compact, None).clicked() {
+                                if icon_button(
+                                    ui,
+                                    Icon::Stop,
+                                    lang.tr("停止", "Stop"),
+                                    compact,
+                                    None,
+                                )
+                                .clicked()
+                                {
                                     action = Some((false, app.package.clone()));
                                 }
                             });

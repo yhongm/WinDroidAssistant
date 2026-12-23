@@ -82,9 +82,10 @@ fn set_fonts(context: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &[
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
             "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         ]
     } else if cfg!(windows) {
@@ -101,11 +102,20 @@ fn set_fonts(context: &egui::Context) {
     };
     for candidate in candidates {
         if let Ok(bytes) = fs::read(Path::new(candidate)) {
+            let mut font_data = FontData::from_owned(bytes);
+            if cfg!(target_os = "macos") && candidate.contains("Hiragino") {
+                font_data.tweak.y_offset_factor = 0.12;
+            }
             fonts
                 .font_data
-                .insert("winadb-cjk".to_owned(), FontData::from_owned(bytes).into());
+                .insert("winadb-cjk".to_owned(), font_data.into());
             if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-                family.insert(0, "winadb-cjk".to_owned());
+                if cfg!(target_os = "macos") {
+                    // Keep egui's Latin metrics first so ASCII menu labels center properly with icons.
+                    family.push("winadb-cjk".to_owned());
+                } else {
+                    family.insert(0, "winadb-cjk".to_owned());
+                }
             }
             if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
                 family.push("winadb-cjk".to_owned());

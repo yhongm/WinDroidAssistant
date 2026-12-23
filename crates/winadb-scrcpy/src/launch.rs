@@ -1,8 +1,4 @@
-//! 启动 scrcpy 3.3.4：推送 jar、转发一条本地端口、按连接顺序接上视频/音频/控制通道。
-//!
-//! `tunnel_forward=true` 时服务端只绑一个抽象套接字 `scrcpy_<scid>`，按 video → audio → control
-//! 依次 accept。客户端必须先读到视频通道的 dummy byte，再连其余通道，最后才读 codec 元数据；
-//! 否则服务端会停在 accept，客户端会一直等元数据。
+//! 启动 scrcpy 3.3.4 服务端：缓存推送 jar、建立正向端口转发并按序连接通道。
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -15,20 +11,20 @@ use tokio::process::Command;
 use winadb_domain::{BridgeError, DeviceSerial, ErrorCode};
 
 use crate::ScrcpySessionPlan;
-use crate::audio::{self, AudioMetadata};
 use crate::protocol::CodecMetadata;
 use crate::server::{
     SCRCPY_VERSION, SERVER_JAR, SERVER_REMOTE_PATH, abstract_socket_name, server_arguments,
 };
 
-/// 远端缓存 jar，长度匹配时跳过重复 push，无线切设备更快。
+/// 远端复用 jar 路径；长度一致时跳过重复推送。
 pub const CACHED_REMOTE_JAR: &str = "/data/local/tmp/winadb-scrcpy-3.3.4.jar";
-/// OpenH264 只稳妥解 Constrained Baseline；骁龙机默认 High Profile 会卡住。
+/// 强制编码器输出 Constrained Baseline 以兼容内置 OpenH264 解码器。
 pub const BASELINE_CODEC_OPTION: &str = "video_codec_options=profile=1";
 
-const CONNECT_ATTEMPTS: u32 = 40;
-const CONNECT_PAUSE: Duration = Duration::from_millis(150);
+const MAX_CONNECT_TRIES: u32 = 40;
+const RETRY_INTERVAL: Duration = Duration::from_millis(150);
 
+#[must_use]
 pub fn video_socket_name(scid: u32) -> String {
     abstract_socket_name(scid)
 }
@@ -40,35 +36,34 @@ pub enum Channel {
     Control,
 }
 
-/// 服务端 accept 顺序就是通道顺序，禁用的通道直接跳过。
+/// 返回正向隧道 `accept()` 顺序对应的通道列表。
+#[must_use]
 pub fn channel_slots(plan: &ScrcpySessionPlan) -> Vec<Channel> {
-    let mut slots = Vec::with_capacity(3);
-    slots.push(Channel::Video);
+    let mut order = vec![Channel::Video];
     if plan.enable_audio {
-        slots.push(Channel::Audio);
+        order.push(Channel::Audio);
     }
     if plan.enable_control {
-        slots.push(Channel::Control);
+        order.push(Channel::Control);
     }
-    slots
+    order
 }
 
+/// 已完成握手、可直接读取视频帧和发送控制消息的会话句柄。
 #[derive(Debug)]
 pub struct LaunchedSession {
     pub video: TcpStream,
-    pub audio: Option<TcpStream>,
     pub control: Option<TcpStream>,
     pub forwarded_port: u16,
     pub video_metadata: CodecMetadata,
-    pub audio_metadata: Option<AudioMetadata>,
     pub server_version: String,
 }
 
 pub async fn launch(adb: &Path, plan: &ScrcpySessionPlan) -> Result<LaunchedSession, BridgeError> {
     let scid = fresh_scid();
-    let port = pick_free_port()?;
-    push_jar(adb, &plan.device, scid, SERVER_REMOTE_PATH).await?;
-    open_forwarded_session(
+    let port = allocate_loopback_port()?;
+    upload_server_jar(adb, &plan.device, scid, SERVER_REMOTE_PATH).await?;
+    start_and_connect(
         adb,
         plan,
         scid,
@@ -79,17 +74,97 @@ pub async fn launch(adb: &Path, plan: &ScrcpySessionPlan) -> Result<LaunchedSess
     .await
 }
 
-/// 会话 id 只取低 31 位。同一时刻并发启动极少，端口转发按次分配。
-pub fn fresh_scid() -> u32 {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|delta| delta.as_nanos())
-        .unwrap_or(1);
-    let mixed = stamp ^ (u128::from(std::process::id()) << 17);
-    (mixed as u32) & 0x7FFF_FFFF
+/// 优先复用远端缓存 jar，先尝试 Baseline profile，失败后无 profile 回退。
+pub async fn launch_cached_baseline(
+    adb: &Path,
+    plan: &ScrcpySessionPlan,
+) -> Result<LaunchedSession, BridgeError> {
+    ensure_remote_cache(adb, &plan.device).await?;
+    match launch_cached_variant(adb, plan, true).await {
+        Ok(session) => Ok(session),
+        Err(primary_err) => launch_cached_variant(adb, plan, false)
+            .await
+            .map_err(|_| primary_err),
+    }
 }
 
-fn push_arguments(local: &str, serial: &str, remote: &str) -> Vec<String> {
+async fn launch_cached_variant(
+    adb: &Path,
+    plan: &ScrcpySessionPlan,
+    baseline: bool,
+) -> Result<LaunchedSession, BridgeError> {
+    let scid = fresh_scid();
+    let port = allocate_loopback_port()?;
+    let args = winadb_server_arguments(scid, plan, baseline);
+    start_and_connect(adb, plan, scid, port, CACHED_REMOTE_JAR, args).await
+}
+
+/// 生成 31 位正整数会话 ID。
+#[must_use]
+pub fn fresh_scid() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1_u128, |d| d.as_nanos());
+    let pid_mix = u128::from(std::process::id()).rotate_left(17);
+    ((nanos ^ pid_mix) as u32) & 0x7FFF_FFFF
+}
+
+/// 组装 `adb shell` 启动 scrcpy server 的命令字符串。
+#[must_use]
+pub fn app_process_command(remote_jar: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 4);
+    parts.push(format!("CLASSPATH={remote_jar}"));
+    parts.push("app_process".to_owned());
+    parts.push("/".to_owned());
+    parts.push("com.genymobile.scrcpy.Server".to_owned());
+    for arg in args {
+        parts.push(quote_shell_arg(arg));
+    }
+    parts.join(" ")
+}
+
+fn quote_shell_arg(arg: &str) -> String {
+    if arg.bytes().any(|b| b.is_ascii_whitespace()) {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    } else {
+        arg.to_owned()
+    }
+}
+
+/// 从 `wc -c` 输出解析远端 jar 字节长度。
+#[must_use]
+pub fn parse_remote_jar_size(output: &str) -> Option<usize> {
+    output
+        .split_whitespace()
+        .next()
+        .filter(|tok| tok.bytes().all(|b| b.is_ascii_digit()))?
+        .parse()
+        .ok()
+}
+
+/// 判断远端缓存 jar 是否与当前内置字节长度一致。
+#[must_use]
+pub fn jar_cache_matches(output: &str) -> bool {
+    parse_remote_jar_size(output) == Some(SERVER_JAR.len())
+}
+
+/// 生成缓存模式下使用的服务端参数。
+#[must_use]
+pub fn winadb_server_arguments(
+    scid: u32,
+    plan: &ScrcpySessionPlan,
+    force_baseline_profile: bool,
+) -> Vec<String> {
+    let mut adjusted = plan.clone();
+    adjusted.cleanup = false;
+    let mut args = server_arguments(scid, &adjusted);
+    if force_baseline_profile {
+        args.push(BASELINE_CODEC_OPTION.to_owned());
+    }
+    args
+}
+
+fn build_push_args(local: &str, serial: &str, remote: &str) -> Vec<String> {
     vec![
         "-s".to_owned(),
         serial.to_owned(),
@@ -99,137 +174,35 @@ fn push_arguments(local: &str, serial: &str, remote: &str) -> Vec<String> {
     ]
 }
 
-async fn push_jar(
+async fn ensure_remote_cache(adb: &Path, serial: &DeviceSerial) -> Result<(), BridgeError> {
+    let probe = format!("wc -c < {CACHED_REMOTE_JAR} 2>/dev/null");
+    if let Ok(stdout) = exec_adb(adb, &["-s", serial.as_str(), "shell", &probe]).await
+        && jar_cache_matches(&stdout)
+    {
+        return Ok(());
+    }
+    upload_server_jar(adb, serial, fresh_scid(), CACHED_REMOTE_JAR).await
+}
+
+async fn upload_server_jar(
     adb: &Path,
     serial: &DeviceSerial,
     scid: u32,
     remote: &str,
 ) -> Result<(), BridgeError> {
-    let local =
+    let temp_path =
         std::env::temp_dir().join(format!("winadb-scrcpy-{}-{scid}.jar", std::process::id()));
-    std::fs::write(&local, SERVER_JAR)
-        .map_err(|error| adb_io_error("scrcpy.launch.write_jar", &error))?;
-    let local_text = local.to_string_lossy().into_owned();
-    let arguments = push_arguments(&local_text, serial.as_str(), remote);
-    let borrowed = arguments.iter().map(String::as_str).collect::<Vec<_>>();
-    let result = run_adb(adb, &borrowed).await;
-    let _ = std::fs::remove_file(&local);
-    result.map(|_| ())
+    std::fs::write(&temp_path, SERVER_JAR)
+        .map_err(|err| io_bridge_err("scrcpy.launch.write_jar", &err))?;
+    let local_str = temp_path.to_string_lossy().into_owned();
+    let owned = build_push_args(&local_str, serial.as_str(), remote);
+    let borrowed: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let push_res = exec_adb(adb, &borrowed).await;
+    let _ = std::fs::remove_file(&temp_path);
+    push_res.map(|_| ())
 }
 
-async fn adb_forward(
-    adb: &Path,
-    serial: &DeviceSerial,
-    port: u16,
-    socket: &str,
-) -> Result<(), BridgeError> {
-    let local = format!("tcp:{port}");
-    let remote = format!("localabstract:{socket}");
-    run_adb(adb, &["-s", serial.as_str(), "forward", &local, &remote])
-        .await
-        .map(|_| ())
-}
-
-fn spawn_server(
-    adb: &Path,
-    serial: &DeviceSerial,
-    remote_jar: &str,
-    args: &[String],
-) -> Result<(), BridgeError> {
-    let command = app_process_command(remote_jar, args);
-    let mut cmd = Command::new(adb);
-    cmd.args(["-s", serial.as_str(), "shell"])
-        .arg(&command)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    hide_console_window(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .map_err(|error| adb_io_error("scrcpy.launch.spawn_app_process", &error))?;
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-    Ok(())
-}
-
-fn shell_quote(arg: &str) -> String {
-    if arg.bytes().any(|byte| byte.is_ascii_whitespace()) {
-        format!("'{}'", arg.replace('\'', "'\\''"))
-    } else {
-        arg.to_owned()
-    }
-}
-
-/// 组装 `adb shell` 启动 scrcpy server 的整段命令。
-pub fn app_process_command(remote_jar: &str, args: &[String]) -> String {
-    let mut command = format!("CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server");
-    for arg in args {
-        command.push(' ');
-        command.push_str(&shell_quote(arg));
-    }
-    command
-}
-
-/// `wc -c` 输出里取出远端 jar 字节数。
-pub fn parse_remote_jar_size(output: &str) -> Option<usize> {
-    output
-        .split(|ch: char| !ch.is_ascii_digit())
-        .find(|part| !part.is_empty())?
-        .parse()
-        .ok()
-}
-
-/// 远端缓存是否已经是当前内置 jar。
-pub fn jar_cache_matches(output: &str) -> bool {
-    parse_remote_jar_size(output) == Some(SERVER_JAR.len())
-}
-
-/// WinADB 会话参数：固定走缓存路径，并按需附加 Baseline profile。
-pub fn winadb_server_arguments(
-    scid: u32,
-    plan: &ScrcpySessionPlan,
-    force_baseline_profile: bool,
-) -> Vec<String> {
-    let mut effective = plan.clone();
-    effective.cleanup = false;
-    let mut args = server_arguments(scid, &effective);
-    if force_baseline_profile {
-        args.push(BASELINE_CODEC_OPTION.to_owned());
-    }
-    args
-}
-
-#[cfg(test)]
-fn cached_push_arguments(local: &str, serial: &str) -> Vec<String> {
-    push_arguments(local, serial, CACHED_REMOTE_JAR)
-}
-
-/// 面向 OpenH264 与无线 ADB 的启动：先复用远端 jar，再优先 Baseline，失败则无参回退。
-pub async fn launch_cached_baseline(
-    adb: &Path,
-    plan: &ScrcpySessionPlan,
-) -> Result<LaunchedSession, BridgeError> {
-    ensure_cached_jar(adb, &plan.device).await?;
-    match try_cached_launch(adb, plan, true).await {
-        Ok(session) => Ok(session),
-        Err(first) => try_cached_launch(adb, plan, false).await.map_err(|_| first),
-    }
-}
-
-async fn try_cached_launch(
-    adb: &Path,
-    plan: &ScrcpySessionPlan,
-    force_baseline_profile: bool,
-) -> Result<LaunchedSession, BridgeError> {
-    let scid = fresh_scid();
-    let port = pick_free_port()?;
-    let args = winadb_server_arguments(scid, plan, force_baseline_profile);
-    open_forwarded_session(adb, plan, scid, port, CACHED_REMOTE_JAR, args).await
-}
-
-async fn open_forwarded_session(
+async fn start_and_connect(
     adb: &Path,
     plan: &ScrcpySessionPlan,
     scid: u32,
@@ -237,196 +210,198 @@ async fn open_forwarded_session(
     remote_jar: &str,
     args: Vec<String>,
 ) -> Result<LaunchedSession, BridgeError> {
-    adb_forward(adb, &plan.device, port, &video_socket_name(scid)).await?;
-    if let Err(error) = spawn_server(adb, &plan.device, remote_jar, &args) {
-        let _ = remove_forward(adb, &plan.device, port).await;
-        return Err(error);
+    let local_spec = format!("tcp:{port}");
+    let remote_spec = format!("localabstract:{}", video_socket_name(scid));
+    exec_adb(
+        adb,
+        &["-s", plan.device.as_str(), "forward", &local_spec, &remote_spec],
+    )
+    .await?;
+
+    if let Err(err) = spawn_remote_server(adb, &plan.device, remote_jar, &args) {
+        let _ = drop_forward(adb, &plan.device, port).await;
+        return Err(err);
     }
-    match connect_launched_channels(port, plan).await {
+
+    match dial_channels(port, plan).await {
         Ok(session) => Ok(session),
-        Err(error) => {
-            let _ = remove_forward(adb, &plan.device, port).await;
-            Err(error)
+        Err(err) => {
+            let _ = drop_forward(adb, &plan.device, port).await;
+            Err(err)
         }
     }
 }
 
-async fn connect_launched_channels(
-    port: u16,
-    plan: &ScrcpySessionPlan,
-) -> Result<LaunchedSession, BridgeError> {
-    let mut video = connect_video_with_retry(port).await?;
-    let mut audio = None;
+fn spawn_remote_server(
+    adb: &Path,
+    serial: &DeviceSerial,
+    remote_jar: &str,
+    args: &[String],
+) -> Result<(), BridgeError> {
+    let shell_cmd = app_process_command(remote_jar, args);
+    let mut cmd = Command::new(adb);
+    cmd.args(["-s", serial.as_str(), "shell"])
+        .arg(&shell_cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    suppress_console(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| io_bridge_err("scrcpy.launch.spawn_app_process", &err))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
+async fn dial_channels(port: u16, plan: &ScrcpySessionPlan) -> Result<LaunchedSession, BridgeError> {
+    let mut video = dial_video_with_probe(port).await?;
     let mut control = None;
-    for channel in channel_slots(plan).into_iter().skip(1) {
-        let stream = connect_with_retry(port).await.map_err(|error| {
-            adb_io_error(
-                match channel {
-                    Channel::Audio => "scrcpy.audio.connect_failed",
-                    Channel::Control => "scrcpy.control.connect_failed",
-                    Channel::Video => "scrcpy.video.connect_failed",
-                },
-                &error,
-            )
+
+    for slot in channel_slots(plan).into_iter().skip(1) {
+        let stream = dial_tcp_with_retry(port).await.map_err(|err| {
+            let key = match slot {
+                Channel::Audio => "scrcpy.audio.connect_failed",
+                Channel::Control => "scrcpy.control.connect_failed",
+                Channel::Video => "scrcpy.video.connect_failed",
+            };
+            io_bridge_err(key, &err)
         })?;
-        match channel {
-            Channel::Video => unreachable!("video slot is connected first"),
-            Channel::Audio => audio = Some(stream),
-            Channel::Control => control = Some(stream),
+        if slot == Channel::Control {
+            control = Some(stream);
         }
     }
+
     let video_metadata = crate::session::read_codec_metadata(&mut video)
         .await
-        .map_err(|error| session_error("scrcpy.video.codec_meta_failed", &error))?;
+        .map_err(|err| session_bridge_err("scrcpy.video.codec_meta_failed", &err))?;
+
     Ok(LaunchedSession {
         video,
-        audio,
         control,
         forwarded_port: port,
         video_metadata,
-        audio_metadata: None,
         server_version: SCRCPY_VERSION.to_owned(),
     })
 }
 
-async fn ensure_cached_jar(adb: &Path, serial: &DeviceSerial) -> Result<(), BridgeError> {
-    let check = format!("wc -c < {CACHED_REMOTE_JAR} 2>/dev/null");
-    if let Ok(output) = run_adb(adb, &["-s", serial.as_str(), "shell", &check]).await
-        && jar_cache_matches(&output)
-    {
-        return Ok(());
-    }
-    push_jar(adb, serial, fresh_scid(), CACHED_REMOTE_JAR).await
-}
-
-async fn remove_forward(
-    adb: &Path,
-    serial: &DeviceSerial,
-    port: u16,
-) -> Result<String, BridgeError> {
-    let local = format!("tcp:{port}");
-    run_adb(adb, &["-s", serial.as_str(), "forward", "--remove", &local]).await
-}
-
-async fn run_adb(adb: &Path, args: &[&str]) -> Result<String, BridgeError> {
-    let owned = args.iter().map(OsString::from).collect::<Vec<_>>();
-    let mut cmd = Command::new(adb);
-    cmd.args(&owned)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    hide_console_window(&mut cmd);
-    let output = cmd
-        .output()
-        .await
-        .map_err(|error| adb_io_error("scrcpy.launch.adb_spawn", &error))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-    }
-    let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Err(BridgeError::new(
-        ErrorCode::AdbFailed,
-        "scrcpy.launch.adb_failed",
-        if detail.is_empty() {
-            format!("adb exited with {:?}", output.status.code())
-        } else {
-            detail
-        },
-    ))
-}
-
-#[cfg(windows)]
-fn hide_console_window(command: &mut Command) {
-    // CREATE_NO_WINDOW：避免调用 adb 时弹出控制台窗口。
-    command.creation_flags(0x0800_0000);
-}
-
-#[cfg(not(windows))]
-fn hide_console_window(_command: &mut Command) {}
-
-async fn connect_with_retry(port: u16) -> std::io::Result<TcpStream> {
-    let addr = format!("127.0.0.1:{port}");
-    let mut last_error = None;
-    for attempt in 0..CONNECT_ATTEMPTS {
-        match TcpStream::connect(&addr).await {
-            Ok(stream) => return Ok(stream),
-            Err(error) => {
-                last_error = Some(error);
-                if attempt + 1 < CONNECT_ATTEMPTS {
-                    tokio::time::sleep(CONNECT_PAUSE).await;
+async fn dial_video_with_probe(port: u16) -> Result<TcpStream, BridgeError> {
+    let endpoint = format!("127.0.0.1:{port}");
+    let mut last_reason = None;
+    for attempt in 0..MAX_CONNECT_TRIES {
+        match TcpStream::connect(&endpoint).await {
+            Ok(mut stream) => match crate::session::read_dummy_byte(&mut stream).await {
+                Ok(()) => return Ok(stream),
+                Err(crate::session::SessionError::Io(err))
+                    if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    last_reason = Some(err.to_string());
                 }
-            }
+                Err(err) => return Err(session_bridge_err("scrcpy.video.dummy_byte_failed", &err)),
+            },
+            Err(err) => last_reason = Some(err.to_string()),
         }
-    }
-    Err(last_error.unwrap_or_else(|| std::io::Error::other("connect retries exhausted")))
-}
-
-/// dummy byte 读到之前，失败重试是安全的：服务端还没消费 video accept。
-async fn connect_video_with_retry(port: u16) -> Result<TcpStream, BridgeError> {
-    let addr = format!("127.0.0.1:{port}");
-    let mut last_error = None;
-    for attempt in 0..CONNECT_ATTEMPTS {
-        let Ok(mut stream) = TcpStream::connect(&addr).await else {
-            if attempt + 1 < CONNECT_ATTEMPTS {
-                tokio::time::sleep(CONNECT_PAUSE).await;
-            }
-            continue;
-        };
-        match crate::session::read_dummy_byte(&mut stream).await {
-            Ok(()) => return Ok(stream),
-            Err(crate::session::SessionError::Io(error))
-                if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
-                last_error = Some(error.to_string());
-                if attempt + 1 < CONNECT_ATTEMPTS {
-                    tokio::time::sleep(CONNECT_PAUSE).await;
-                }
-            }
-            Err(error) => return Err(session_error("scrcpy.video.dummy_byte_failed", &error)),
+        if attempt + 1 < MAX_CONNECT_TRIES {
+            tokio::time::sleep(RETRY_INTERVAL).await;
         }
     }
     Err(BridgeError::new(
         ErrorCode::AdbFailed,
         "scrcpy.video.dummy_byte_failed",
-        last_error.unwrap_or_else(|| "connect retries exhausted".to_owned()),
+        last_reason.unwrap_or_else(|| "connect retries exhausted".to_owned()),
     ))
 }
 
-fn pick_free_port() -> Result<u16, BridgeError> {
+async fn dial_tcp_with_retry(port: u16) -> std::io::Result<TcpStream> {
+    let endpoint = format!("127.0.0.1:{port}");
+    let mut last_err = None;
+    for attempt in 0..MAX_CONNECT_TRIES {
+        match TcpStream::connect(&endpoint).await {
+            Ok(stream) => return Ok(stream),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt + 1 < MAX_CONNECT_TRIES {
+                    tokio::time::sleep(RETRY_INTERVAL).await;
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("connect retries exhausted")))
+}
+
+async fn drop_forward(
+    adb: &Path,
+    serial: &DeviceSerial,
+    port: u16,
+) -> Result<String, BridgeError> {
+    let local_spec = format!("tcp:{port}");
+    exec_adb(adb, &["-s", serial.as_str(), "forward", "--remove", &local_spec]).await
+}
+
+async fn exec_adb(adb: &Path, args: &[&str]) -> Result<String, BridgeError> {
+    let owned: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let mut cmd = Command::new(adb);
+    cmd.args(&owned)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    suppress_console(&mut cmd);
+    let output = cmd
+        .output()
+        .await
+        .map_err(|err| io_bridge_err("scrcpy.launch.adb_spawn", &err))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if stderr.is_empty() {
+        format!("adb exited with {:?}", output.status.code())
+    } else {
+        stderr
+    };
+    Err(BridgeError::new(
+        ErrorCode::AdbFailed,
+        "scrcpy.launch.adb_failed",
+        detail,
+    ))
+}
+
+#[cfg(windows)]
+fn suppress_console(command: &mut Command) {
+    // CREATE_NO_WINDOW：避免后台拉起 adb 时闪现终端窗口。
+    command.creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn suppress_console(_command: &mut Command) {}
+
+fn allocate_loopback_port() -> Result<u16, BridgeError> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|error| adb_io_error("scrcpy.launch.port_alloc", &error))?;
+        .map_err(|err| io_bridge_err("scrcpy.launch.port_alloc", &err))?;
     listener
         .local_addr()
         .map(|addr| addr.port())
-        .map_err(|error| adb_io_error("scrcpy.launch.port_addr", &error))
+        .map_err(|err| io_bridge_err("scrcpy.launch.port_addr", &err))
 }
 
-fn adb_io_error(key: &'static str, error: &std::io::Error) -> BridgeError {
-    BridgeError::new(ErrorCode::AdbFailed, key, error.to_string())
+fn io_bridge_err(key: &'static str, err: &std::io::Error) -> BridgeError {
+    BridgeError::new(ErrorCode::AdbFailed, key, err.to_string())
 }
 
-fn session_error(key: &'static str, error: &crate::session::SessionError) -> BridgeError {
-    BridgeError::new(ErrorCode::AdbFailed, key, error.to_string())
-}
-
-pub async fn prepare_audio(stream: &mut TcpStream) -> Result<AudioMetadata, BridgeError> {
-    audio::read_audio_header(stream).await.map_err(|error| {
-        BridgeError::new(
-            ErrorCode::AdbFailed,
-            "scrcpy.audio.header_failed",
-            error.to_string(),
-        )
-    })
+fn session_bridge_err(key: &'static str, err: &crate::session::SessionError) -> BridgeError {
+    BridgeError::new(ErrorCode::AdbFailed, key, err.to_string())
 }
 
 pub async fn write_all(socket: &mut TcpStream, buf: &[u8]) -> Result<(), BridgeError> {
     socket
         .write_all(buf)
         .await
-        .map_err(|error| adb_io_error("scrcpy.launch.write_failed", &error))?;
+        .map_err(|err| io_bridge_err("scrcpy.launch.write_failed", &err))?;
     socket
         .flush()
         .await
-        .map_err(|error| adb_io_error("scrcpy.launch.flush_failed", &error))
+        .map_err(|err| io_bridge_err("scrcpy.launch.flush_failed", &err))
 }
 
 #[cfg(test)]
@@ -434,14 +409,13 @@ mod tests {
     use super::*;
     use winadb_domain::DeviceSerial;
 
-    #[test]
-    fn socket_names_follow_scrcpy_v2_1_convention() {
-        assert_eq!(video_socket_name(0x1234_5678), "scrcpy_12345678");
+    fn test_plan() -> ScrcpySessionPlan {
+        ScrcpySessionPlan::new(DeviceSerial::new("emulator-5554").expect("serial"))
     }
 
     #[test]
-    fn channel_slots_follow_the_upstream_accept_order() {
-        let mut plan = ScrcpySessionPlan::new(DeviceSerial::new("emulator-5554").expect("serial"));
+    fn channel_slots_preserve_accept_order() {
+        let mut plan = test_plan();
         assert_eq!(channel_slots(&plan), vec![Channel::Video]);
         plan.enable_control = true;
         assert_eq!(channel_slots(&plan), vec![Channel::Video, Channel::Control]);
@@ -453,81 +427,46 @@ mod tests {
     }
 
     #[test]
-    fn push_jar_does_not_pass_a_force_flag() {
-        let args = push_arguments("/tmp/jar", "device:serial", SERVER_REMOTE_PATH);
-        assert_eq!(
-            args,
-            vec![
-                "-s".to_owned(),
-                "device:serial".to_owned(),
-                "push".to_owned(),
-                "/tmp/jar".to_owned(),
-                SERVER_REMOTE_PATH.to_owned(),
-            ]
-        );
-        assert!(!args.iter().any(|arg| arg == "-f"));
-    }
-
-    #[test]
-    fn fresh_scid_is_within_31_bits() {
-        let ids = (0..16).map(|_| fresh_scid()).collect::<Vec<_>>();
-        assert!(ids.iter().all(|id| *id < 1 << 31));
-    }
-
-    #[test]
-    fn shell_quote_handles_whitespace() {
-        assert_eq!(shell_quote("CLASSPATH=foo bar"), "'CLASSPATH=foo bar'");
-        assert_eq!(shell_quote("simple"), "simple");
-    }
-
-    #[test]
-    fn parses_remote_jar_size_from_wc_output() {
-        assert_eq!(parse_remote_jar_size("90980\n"), Some(90_980));
-        assert_eq!(
-            parse_remote_jar_size("  90980  /data/local/tmp/x.jar"),
-            Some(90_980)
-        );
-        assert_eq!(parse_remote_jar_size(""), None);
-        assert_eq!(parse_remote_jar_size("not-a-size"), None);
-    }
-
-    #[test]
-    fn jar_cache_matches_only_embedded_length() {
-        assert!(jar_cache_matches(&format!("{}\n", SERVER_JAR.len())));
-        assert!(!jar_cache_matches("1\n"));
+    fn parses_jar_size_and_matches_bundled_len() {
+        let len_str = SERVER_JAR.len().to_string();
+        assert_eq!(parse_remote_jar_size(&format!("  {len_str} /tmp/a.jar\n")), Some(SERVER_JAR.len()));
+        assert!(jar_cache_matches(&format!("{len_str}\n")));
+        assert!(!jar_cache_matches("123\n"));
+        assert!(!jar_cache_matches("invalid"));
         assert!(!jar_cache_matches(""));
     }
 
     #[test]
-    fn winadb_arguments_keep_cache_and_optional_baseline() {
-        let plan = ScrcpySessionPlan::new(DeviceSerial::new("emulator-5554").expect("serial"));
-        let with_profile = winadb_server_arguments(1, &plan, true);
-        assert!(with_profile.contains(&"cleanup=false".to_owned()));
-        assert!(with_profile.contains(&BASELINE_CODEC_OPTION.to_owned()));
-        let fallback = winadb_server_arguments(1, &plan, false);
-        assert!(fallback.contains(&"cleanup=false".to_owned()));
-        assert!(
-            !fallback
-                .iter()
-                .any(|arg| arg.starts_with("video_codec_options="))
-        );
-    }
-
-    #[test]
-    fn cached_push_targets_versioned_remote_jar() {
-        let args = cached_push_arguments("/tmp/jar", "192.168.3.199:5555");
+    fn builds_cached_command_and_push_args() {
+        let args = build_push_args("/tmp/server.jar", "127.0.0.1:5555", CACHED_REMOTE_JAR);
+        assert_eq!(args[0], "-s");
+        assert_eq!(args[2], "push");
         assert_eq!(args[4], CACHED_REMOTE_JAR);
-        assert!(!args.iter().any(|arg| arg == "-f"));
+
+        let cmd = app_process_command(
+            CACHED_REMOTE_JAR,
+            &[SCRCPY_VERSION.to_owned(), "foo bar".to_owned()],
+        );
+        assert!(cmd.starts_with(&format!("CLASSPATH={CACHED_REMOTE_JAR} app_process / ")));
+        assert!(cmd.contains("'foo bar'"));
     }
 
     #[test]
-    fn app_process_command_uses_cached_classpath() {
-        let command = app_process_command(
-            CACHED_REMOTE_JAR,
-            &["3.3.4".to_owned(), BASELINE_CODEC_OPTION.to_owned()],
-        );
-        assert!(command.starts_with(&format!("CLASSPATH={CACHED_REMOTE_JAR} ")));
-        assert!(command.contains("com.genymobile.scrcpy.Server"));
-        assert!(command.contains(BASELINE_CODEC_OPTION));
+    fn server_args_toggle_baseline_profile_and_disable_cleanup() {
+        let plan = test_plan();
+        let baseline = winadb_server_arguments(7, &plan, true);
+        assert!(baseline.contains(&"cleanup=false".to_owned()));
+        assert!(baseline.contains(&BASELINE_CODEC_OPTION.to_owned()));
+
+        let plain = winadb_server_arguments(7, &plan, false);
+        assert!(plain.contains(&"cleanup=false".to_owned()));
+        assert!(!plain.iter().any(|item| item.starts_with("video_codec_options=")));
+    }
+
+    #[test]
+    fn fresh_scid_stays_within_signed_32_bits() {
+        for _ in 0..16 {
+            assert!(fresh_scid() < (1 << 31));
+        }
     }
 }

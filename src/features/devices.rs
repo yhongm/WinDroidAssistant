@@ -3,7 +3,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use winadb_domain::DeviceState;
 
-use crate::app::WinAdbApp;
+use crate::app::{Language, WinAdbApp};
 use crate::icons::{Icon, IconButtonStyle, icon_button, icon_button_styled};
 use crate::layout::CTRL_HEIGHT;
 use crate::mapping::parse_endpoint;
@@ -12,6 +12,7 @@ use crate::theme::{ACCENT, CARD, LINE, MUTED, aligned_row, aligned_wrap_row};
 
 impl WinAdbApp {
     pub(crate) fn draw_left(&mut self, ctx: &egui::Context) {
+        let lang = self.language;
         egui::SidePanel::left("devices")
             .resizable(true)
             .default_width(215.0)
@@ -27,7 +28,7 @@ impl WinAdbApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         aligned_row(ui, |ui| {
-                            ui.heading("设备");
+                            ui.heading(lang.tr("设备", "Devices"));
                             ui.label(
                                 RichText::new(format!("({})", self.devices.devices.len()))
                                     .small()
@@ -56,7 +57,11 @@ impl WinAdbApp {
                         ui.add_space(4.0);
 
                         if self.devices.devices.is_empty() {
-                            ui.label(RichText::new("未发现设备").small().color(MUTED));
+                            ui.label(
+                                RichText::new(lang.tr("未发现设备", "No devices found"))
+                                    .small()
+                                    .color(MUTED),
+                            );
                         }
                         let active_serial = self
                             .pending_select
@@ -76,12 +81,16 @@ impl WinAdbApp {
                                 connection_kind_tag(serial.as_str())
                             );
                             let subtitle = if is_switching {
-                                format!("{} · 切换中…", serial.as_str())
+                                format!(
+                                    "{} · {}",
+                                    serial.as_str(),
+                                    lang.tr("切换中…", "Switching…")
+                                )
                             } else {
                                 format!(
                                     "{} · {}",
                                     serial.as_str(),
-                                    state_label(record.descriptor.state)
+                                    state_label(record.descriptor.state, lang)
                                 )
                             };
 
@@ -184,12 +193,15 @@ impl WinAdbApp {
                         }
 
                         ui.separator();
-                        ui.label(RichText::new("无线调试与连接").strong());
+                        ui.label(
+                            RichText::new(lang.tr("无线调试与连接", "Wireless & Connection"))
+                                .strong(),
+                        );
                         let full_btn_w = ui.available_width();
                         if icon_button_styled(
                             ui,
                             Icon::QrCode,
-                            "二维码扫码连接 (推荐)",
+                            lang.tr("二维码扫码连接 (推荐)", "QR Code Pair"),
                             IconButtonStyle {
                                 icon_only: self.compact_ui,
                                 fg: ACCENT,
@@ -212,7 +224,14 @@ impl WinAdbApp {
                                     .desired_width(input_w)
                                     .min_size(Vec2::new(input_w, CTRL_HEIGHT)),
                             );
-                            if icon_button(ui, Icon::Link, "连接", self.compact_ui, None).clicked()
+                            if icon_button(
+                                ui,
+                                Icon::Link,
+                                lang.tr("连接", "Connect"),
+                                self.compact_ui,
+                                None,
+                            )
+                            .clicked()
                                 && let Some((host, port)) = parse_endpoint(&self.connect_input)
                             {
                                 self.send(Command::Connect { host, port });
@@ -222,22 +241,48 @@ impl WinAdbApp {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let has_selected = self.devices.selected.is_some();
                             ui.add_enabled_ui(has_selected, |ui| {
-                                if icon_button(ui, Icon::Unlink, "断开", self.compact_ui, None)
-                                    .on_hover_text("断开当前选中设备的 ADB 连接")
-                                    .on_disabled_hover_text("请先选择要断开的设备")
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    Icon::Unlink,
+                                    lang.tr("断开", "Disconnect"),
+                                    self.compact_ui,
+                                    None,
+                                )
+                                .on_hover_text(lang.tr(
+                                    "断开当前选中设备的 ADB 连接",
+                                    "Disconnect selected device",
+                                ))
+                                .on_disabled_hover_text(
+                                    lang.tr("请先选择要断开的设备", "Select a device first"),
+                                )
+                                .clicked()
                                 {
                                     self.send(Command::DisconnectSelected);
                                 }
                             });
-                            if icon_button(ui, Icon::Wifi, "开启 TCPIP", self.compact_ui, None)
-                                .on_hover_text("以 5555 端口开启 ADB TCPIP 无线调试")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                Icon::Wifi,
+                                lang.tr("开启 TCPIP", "TCP/IP"),
+                                self.compact_ui,
+                                None,
+                            )
+                            .on_hover_text(lang.tr(
+                                "以 5555 端口开启 ADB TCPIP 无线调试",
+                                "Enable ADB TCP/IP on port 5555",
+                            ))
+                            .clicked()
                             {
                                 self.send(Command::EnableTcpip);
                             }
-                            if icon_button(ui, Icon::Radar, "扫描 mDNS", self.compact_ui, None)
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                Icon::Radar,
+                                lang.tr("扫描 mDNS", "Scan mDNS"),
+                                self.compact_ui,
+                                None,
+                            )
+                            .clicked()
                             {
                                 self.send(Command::ScanMdns);
                             }
@@ -283,42 +328,50 @@ impl WinAdbApp {
                         }
 
                         ui.add_space(4.0);
-                        egui::CollapsingHeader::new(RichText::new("配对码手动配对").small())
-                            .default_open(false)
-                            .show(ui, |ui| {
-                                aligned_row(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.pair_host)
-                                            .hint_text("主机 IP")
-                                            .desired_width(105.0)
-                                            .min_size(Vec2::new(105.0, CTRL_HEIGHT)),
-                                    );
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.pair_port)
-                                            .hint_text("端口")
-                                            .desired_width(54.0)
-                                            .min_size(Vec2::new(54.0, CTRL_HEIGHT)),
-                                    );
-                                });
-                                aligned_row(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.pair_code)
-                                            .hint_text("6 位配对码")
-                                            .desired_width(90.0)
-                                            .min_size(Vec2::new(90.0, CTRL_HEIGHT)),
-                                    );
-                                    if icon_button(ui, Icon::Key, "配对", self.compact_ui, None)
-                                        .clicked()
-                                        && let Ok(port) = self.pair_port.parse::<u16>()
-                                    {
-                                        self.send(Command::Pair {
-                                            host: self.pair_host.clone(),
-                                            port,
-                                            code: self.pair_code.clone(),
-                                        });
-                                    }
-                                });
+                        egui::CollapsingHeader::new(
+                            RichText::new(lang.tr("配对码手动配对", "Manual Pairing")).small(),
+                        )
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            aligned_row(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.pair_host)
+                                        .hint_text(lang.tr("主机 IP", "Host IP"))
+                                        .desired_width(105.0)
+                                        .min_size(Vec2::new(105.0, CTRL_HEIGHT)),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.pair_port)
+                                        .hint_text(lang.tr("端口", "Port"))
+                                        .desired_width(54.0)
+                                        .min_size(Vec2::new(54.0, CTRL_HEIGHT)),
+                                );
                             });
+                            aligned_row(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.pair_code)
+                                        .hint_text(lang.tr("6 位配对码", "6-digit code"))
+                                        .desired_width(90.0)
+                                        .min_size(Vec2::new(90.0, CTRL_HEIGHT)),
+                                );
+                                if icon_button(
+                                    ui,
+                                    Icon::Key,
+                                    lang.tr("配对", "Pair"),
+                                    self.compact_ui,
+                                    None,
+                                )
+                                .clicked()
+                                    && let Ok(port) = self.pair_port.parse::<u16>()
+                                {
+                                    self.send(Command::Pair {
+                                        host: self.pair_host.clone(),
+                                        port,
+                                        code: self.pair_code.clone(),
+                                    });
+                                }
+                            });
+                        });
                         ui.add_space(10.0);
                         ui.separator();
                         ui.vertical_centered(|ui| {
@@ -333,12 +386,12 @@ impl WinAdbApp {
     }
 }
 
-fn state_label(state: DeviceState) -> &'static str {
+fn state_label(state: DeviceState, lang: Language) -> &'static str {
     match state {
-        DeviceState::Online => "在线",
-        DeviceState::Offline => "离线",
-        DeviceState::Unauthorized => "未授权",
-        DeviceState::Unknown => "未知",
+        DeviceState::Online => lang.tr("在线", "Online"),
+        DeviceState::Offline => lang.tr("离线", "Offline"),
+        DeviceState::Unauthorized => lang.tr("未授权", "Unauthorized"),
+        DeviceState::Unknown => lang.tr("未知", "Unknown"),
     }
 }
 

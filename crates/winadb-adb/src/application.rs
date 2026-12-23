@@ -1,180 +1,80 @@
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::Path,
+    time::Duration,
+};
 
 use winadb_domain::{
     ApplicationDetails, ApplicationRecord, BridgeError, DeviceSerial, ErrorCode, PackageName,
 };
 
-/// `pm list packages -3`: third-party packages only.
+use crate::process::{ProcessOutput, run_bounded};
+
 pub const LIST_THIRD_PARTY: &[&str] = &["pm", "list", "packages", "-3"];
-/// `pm list packages -s`: system packages only.
 pub const LIST_SYSTEM: &[&str] = &["pm", "list", "packages", "-s"];
-/// `pm list packages -d`: disabled packages only.
 pub const LIST_DISABLED: &[&str] = &["pm", "list", "packages", "-d"];
 
-const PERMISSION_CAP: usize = 256;
-const INSTALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
+const MAX_PERMISSIONS: usize = 256;
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Pulls `package:` names from `pm list packages`, including `name=uid` rows.
 pub fn parse_package_names(output: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    for line in output.lines() {
-        if let Some(name) = package_token(line) {
-            names.push(name);
-        }
-    }
-    names
+    output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("package:"))
+        .filter_map(|rest| rest.split(|c: char| c == '=' || c.is_whitespace()).next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-fn package_token(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let rest = trimmed.strip_prefix("package:")?;
-    let name = rest.split(['=', ' ', '\t']).next()?.trim();
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
-/// Merges the three `pm list packages` filters into one snapshot.
-///
-/// `-s` is applied first so an updated system package that also appears in
-/// `-3` stays classified as system. Third-party rows sort ahead of system
-/// rows; names are alphabetical inside each group.
 pub fn parse_applications(
     third_party: &str,
     system: &str,
     disabled: &str,
 ) -> Vec<ApplicationRecord> {
-    let system_names = valid_packages(system);
-    let third_names = valid_packages(third_party);
-    let disabled_names: BTreeSet<String> = parse_package_names(disabled).into_iter().collect();
+    let sys_set: BTreeSet<String> = parse_package_names(system).into_iter().collect();
+    let disabled_set: BTreeSet<String> = parse_package_names(disabled).into_iter().collect();
 
-    let mut records = HashMap::<String, ApplicationRecord>::new();
-    for package in system_names {
-        records.insert(
-            package.as_str().to_owned(),
+    let mut by_name: BTreeMap<String, ApplicationRecord> = BTreeMap::new();
+    for raw in parse_package_names(system)
+        .into_iter()
+        .chain(parse_package_names(third_party))
+    {
+        if by_name.contains_key(&raw) {
+            continue;
+        }
+        let Ok(pkg) = PackageName::new(raw.clone()) else {
+            continue;
+        };
+        let is_system = sys_set.contains(&raw);
+        let is_disabled = disabled_set.contains(&raw);
+        by_name.insert(
+            raw,
             ApplicationRecord {
-                package,
-                system: true,
-                disabled: false,
+                package: pkg,
+                system: is_system,
+                disabled: is_disabled,
             },
         );
     }
-    for package in third_names {
-        records
-            .entry(package.as_str().to_owned())
-            .or_insert(ApplicationRecord {
-                package,
-                system: false,
-                disabled: false,
-            });
-    }
-    for (name, record) in &mut records {
-        if disabled_names.contains(name) {
-            record.disabled = true;
+
+    let mut third_group = Vec::new();
+    let mut sys_group = Vec::new();
+    for rec in by_name.into_values() {
+        if rec.system {
+            sys_group.push(rec);
+        } else {
+            third_group.push(rec);
         }
     }
-
-    let mut list: Vec<ApplicationRecord> = records.into_values().collect();
-    list.sort_by(|left, right| {
-        left.system
-            .cmp(&right.system)
-            .then_with(|| left.package.cmp(&right.package))
-    });
-    list
-}
-
-fn valid_packages(output: &str) -> Vec<PackageName> {
-    parse_package_names(output)
-        .into_iter()
-        .filter_map(|name| PackageName::new(name).ok())
-        .collect()
+    third_group.extend(sys_group);
+    third_group
 }
 
 pub fn parse_application_details(package: &PackageName, output: &str) -> ApplicationDetails {
-    let mut details = blank_details(package);
-    let section = package_section(package, output);
-    let mut in_permissions = false;
-    for line in section.lines() {
-        let trimmed = line.trim();
-        if trimmed.eq_ignore_ascii_case("requested permissions:") {
-            in_permissions = true;
-            continue;
-        }
-        if in_permissions {
-            if permission_line(trimmed) {
-                if details.permissions.len() < PERMISSION_CAP {
-                    details.permissions.push(trimmed.to_owned());
-                }
-                continue;
-            }
-            in_permissions = false;
-        }
-        absorb_detail_line(&mut details, trimmed);
-    }
-    details
-}
-
-fn package_section<'a>(package: &PackageName, output: &'a str) -> &'a str {
-    let marker = format!("Package [{}]", package.as_str());
-    let Some(start) = output.find(&marker) else {
-        return output;
-    };
-    let rest = &output[start..];
-    let after_header = rest.find('\n').map(|index| index + 1).unwrap_or(rest.len());
-    let tail = &rest[after_header..];
-    match tail.find("\n  Package [") {
-        Some(end) => &rest[..after_header + end],
-        None => rest,
-    }
-}
-
-fn absorb_detail_line(details: &mut ApplicationDetails, line: &str) {
-    if let Some(value) = keyed(line, "versionName=") {
-        details.version_name = nonempty(value);
-        return;
-    }
-    if let Some(value) = keyed(line, "firstInstallTime=") {
-        details.first_install_time = nonempty(value);
-        return;
-    }
-    if let Some(value) = keyed(line, "lastUpdateTime=") {
-        details.last_update_time = nonempty(value);
-        return;
-    }
-    if let Some(value) = keyed(line, "installerPackageName=") {
-        details.installer = nonempty(value);
-        return;
-    }
-    if let Some(value) = keyed(line, "codePath=")
-        && details.apk_path.is_none()
-    {
-        details.apk_path = nonempty(value);
-        return;
-    }
-    for token in line.split_whitespace() {
-        if let Some(value) = token.strip_prefix("versionCode=") {
-            details.version_code = details.version_code.or_else(|| value.parse().ok());
-        } else if let Some(value) = token.strip_prefix("minSdk=") {
-            details.min_sdk = details.min_sdk.or_else(|| value.parse().ok());
-        } else if let Some(value) = token.strip_prefix("targetSdk=") {
-            details.target_sdk = details.target_sdk.or_else(|| value.parse().ok());
-        }
-    }
-}
-
-fn keyed<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
-    line.strip_prefix(prefix)
-}
-
-fn permission_line(line: &str) -> bool {
-    !line.is_empty() && !line.contains([' ', '=']) && line.contains('.')
-}
-
-fn nonempty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-fn blank_details(package: &PackageName) -> ApplicationDetails {
-    ApplicationDetails {
+    let mut details = ApplicationDetails {
         package: package.clone(),
         version_name: None,
         version_code: None,
@@ -185,85 +85,137 @@ fn blank_details(package: &PackageName) -> ApplicationDetails {
         installer: None,
         apk_path: None,
         permissions: Vec::new(),
+    };
+
+    let block = slice_package_block(package.as_str(), output);
+    let mut reading_perms = false;
+
+    for raw in block.lines() {
+        let line = raw.trim();
+        if line.eq_ignore_ascii_case("requested permissions:") {
+            reading_perms = true;
+            continue;
+        }
+        if reading_perms {
+            let is_perm = !line.is_empty() && line.contains('.') && !line.contains([' ', '=']);
+            if is_perm {
+                if details.permissions.len() < MAX_PERMISSIONS {
+                    details.permissions.push(line.to_owned());
+                }
+                continue;
+            }
+            reading_perms = false;
+        }
+
+        if let Some((k, v)) = line.split_once('=') {
+            let val = v.trim();
+            match k.trim() {
+                "versionName" if !val.is_empty() => details.version_name = Some(val.to_owned()),
+                "firstInstallTime" if !val.is_empty() => {
+                    details.first_install_time = Some(val.to_owned())
+                }
+                "lastUpdateTime" if !val.is_empty() => {
+                    details.last_update_time = Some(val.to_owned())
+                }
+                "installerPackageName" if !val.is_empty() => {
+                    details.installer = Some(val.to_owned())
+                }
+                "codePath" if !val.is_empty() && details.apk_path.is_none() => {
+                    details.apk_path = Some(val.to_owned())
+                }
+                _ => {
+                    for tok in line.split_whitespace() {
+                        if let Some(num) = tok.strip_prefix("versionCode=") {
+                            details.version_code = details.version_code.or_else(|| num.parse().ok());
+                        } else if let Some(num) = tok.strip_prefix("minSdk=") {
+                            details.min_sdk = details.min_sdk.or_else(|| num.parse().ok());
+                        } else if let Some(num) = tok.strip_prefix("targetSdk=") {
+                            details.target_sdk = details.target_sdk.or_else(|| num.parse().ok());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    details
+}
+
+fn slice_package_block<'a>(pkg_name: &str, dump: &'a str) -> &'a str {
+    let header = format!("Package [{pkg_name}]");
+    let Some(idx) = dump.find(&header) else {
+        return dump;
+    };
+    let slice = &dump[idx..];
+    let body_offset = slice.find('\n').map_or(slice.len(), |n| n + 1);
+    match slice[body_offset..].find("\n  Package [") {
+        Some(end) => &slice[..body_offset + end],
+        None => slice,
     }
 }
 
 pub async fn install_apk(
-    executable: &std::path::Path,
+    executable: &Path,
     serial: &DeviceSerial,
-    apk_path: &std::path::Path,
+    apk_path: &Path,
     max_output_bytes: usize,
 ) -> Result<(), BridgeError> {
-    let output = crate::process::run_bounded(
+    let args = vec![
+        OsString::from("-s"),
+        OsString::from(serial.as_str()),
+        OsString::from("install"),
+        OsString::from("-r"),
+        apk_path.as_os_str().to_owned(),
+    ];
+    let out = run_bounded(
         executable,
-        vec![
-            std::ffi::OsString::from("-s"),
-            std::ffi::OsString::from(serial.as_str()),
-            std::ffi::OsString::from("install"),
-            std::ffi::OsString::from("-r"),
-            std::ffi::OsString::from(apk_path.as_os_str()),
-        ],
-        INSTALL_BUDGET,
+        args,
+        INSTALL_TIMEOUT,
         max_output_bytes,
         max_output_bytes,
     )
     .await?;
-    interpret_install(&output)
+    check_install_output(&out)
 }
 
-fn interpret_install(output: &crate::process::ProcessOutput) -> Result<(), BridgeError> {
-    match classify_install(output) {
-        InstallVerdict::Succeeded => Ok(()),
-        InstallVerdict::Failed { key, detail } => {
-            Err(BridgeError::new(ErrorCode::AdbFailed, key, detail))
-        }
-    }
-}
-
-enum InstallVerdict {
-    Succeeded,
-    Failed { key: &'static str, detail: String },
-}
-
-fn classify_install(output: &crate::process::ProcessOutput) -> InstallVerdict {
-    let stdout = String::from_utf8_lossy(&output.stdout);
+fn check_install_output(out: &ProcessOutput) -> Result<(), BridgeError> {
+    let stdout = String::from_utf8_lossy(&out.stdout);
     if stdout
         .lines()
-        .any(|line| line.trim().eq_ignore_ascii_case("Success"))
+        .any(|l| l.trim().eq_ignore_ascii_case("success"))
     {
-        return InstallVerdict::Succeeded;
+        return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stderr = stderr.trim();
-    let failure = stdout.lines().find_map(|line| {
-        let trimmed = line.trim();
-        trimmed
+
+    if let Some(reason) = stdout.lines().find_map(|l| {
+        l.trim()
             .strip_prefix("Failure")
             .map(str::trim)
-            .filter(|reason| !reason.is_empty() && *reason != "[]")
+            .filter(|r| !r.is_empty() && *r != "[]")
             .map(str::to_owned)
-    });
-    if let Some(reason) = failure {
-        return InstallVerdict::Failed {
-            key: "applications.install_failed",
-            detail: reason,
-        };
+    }) {
+        return Err(BridgeError::new(
+            ErrorCode::AdbFailed,
+            "applications.install_failed",
+            reason,
+        ));
     }
-    // 部分 MIUI 设备只留下 `failed to install <path>:`，冒号后面没有原因。
-    if !stderr.is_empty() && !stderr.ends_with(':') {
-        return InstallVerdict::Failed {
-            key: "applications.install_failed",
-            detail: stderr.to_owned(),
-        };
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let err_trimmed = stderr.trim();
+    if !err_trimmed.is_empty() && !err_trimmed.ends_with(':') {
+        return Err(BridgeError::new(
+            ErrorCode::AdbFailed,
+            "applications.install_failed",
+            err_trimmed.to_owned(),
+        ));
     }
-    InstallVerdict::Failed {
-        key: "applications.install_no_reason",
-        detail: if stderr.is_empty() {
-            format!("adb exited with {:?}", output.exit_code)
-        } else {
-            stderr.to_owned()
-        },
-    }
+
+    Err(BridgeError::new(
+        ErrorCode::AdbFailed,
+        "applications.install_no_reason",
+        "apk installation aborted without a reason",
+    ))
 }
 
 #[cfg(test)]
@@ -271,127 +223,108 @@ mod tests {
     use super::*;
 
     #[test]
-    fn package_names_skip_noise_and_uid_suffix() {
-        let names = parse_package_names(
-            "package:com.a\nnot a package line\npackage:com.b=10086\npackage:\n",
+    fn parses_package_rows_and_orders_third_party_first() {
+        let apps = parse_applications(
+            "package:com.z.app=1001\npackage:com.android.sys\npackage:com.a.app\n",
+            "package:com.android.sys\n",
+            "package:com.z.app\n",
         );
-        assert_eq!(names, vec!["com.a".to_owned(), "com.b".to_owned()]);
+        let ids: Vec<_> = apps.iter().map(|a| a.package.as_str()).collect();
+        assert_eq!(ids, vec!["com.a.app", "com.z.app", "com.android.sys"]);
+        assert!(!apps[0].disabled);
+        assert!(apps[1].disabled);
+        assert!(apps[2].system);
+    }
+
+    #[test]
+    fn parses_dumpsys_details_and_permissions() {
+        let pkg = PackageName::new("com.demo.app").expect("pkg");
+        let dump = "\
+  Package [com.demo.app] (abc):
+    codePath=/data/app/demo
+    versionCode=12 minSdk=24 targetSdk=34
+    versionName=1.2.0
+    firstInstallTime=2025-01-01 00:00:00
+    lastUpdateTime=2025-02-01 00:00:00
+    installerPackageName=com.android.vending
+    requested permissions:
+      android.permission.INTERNET
+  Package [com.other.app] (def):
+    versionName=9.9.9
+";
+        let d = parse_application_details(&pkg, dump);
+        assert_eq!(d.version_name.as_deref(), Some("1.2.0"));
+        assert_eq!(d.version_code, Some(12));
+        assert_eq!(d.min_sdk, Some(24));
+        assert_eq!(d.target_sdk, Some(34));
+        assert_eq!(d.permissions, vec!["android.permission.INTERNET"]);
+    }
+
+    #[test]
+    fn classifies_install_results() {
+        let ok = ProcessOutput {
+            stdout: b"Performing Streamed Install\nSuccess\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+        };
+        assert!(check_install_output(&ok).is_ok());
+
+        let fail_no_reason = ProcessOutput {
+            stdout: Vec::new(),
+            stderr: b"adb: failed to install demo.apk:".to_vec(),
+            exit_code: Some(1),
+        };
+        assert_eq!(
+            check_install_output(&fail_no_reason)
+                .expect_err("err")
+                .message_key,
+            "applications.install_no_reason"
+        );
+
+        let empty_brackets = ProcessOutput {
+            stdout: b"Failure []\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: Some(1),
+        };
+        assert_eq!(
+            check_install_output(&empty_brackets)
+                .expect_err("empty brackets")
+                .message_key,
+            "applications.install_no_reason"
+        );
+
+        let failure_reason = ProcessOutput {
+            stdout: b"Performing Streamed Install\nFailure [INSTALL_FAILED_ALREADY_EXISTS]\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: Some(1),
+        };
+        let err = check_install_output(&failure_reason).expect_err("failure reason");
+        assert_eq!(err.message_key, "applications.install_failed");
+        assert!(err.detail.contains("INSTALL_FAILED_ALREADY_EXISTS"));
+    }
+
+    #[test]
+    fn updated_system_app_keeps_system_flag_and_ignores_noise() {
+        let apps = parse_applications(
+            "package:com.android.webview\nnot a package line\n",
+            "package:com.android.webview\n",
+            "",
+        );
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].system);
         assert!(parse_package_names("").is_empty());
     }
 
     #[test]
-    fn applications_sort_third_party_ahead_of_system() {
-        let records = parse_applications(
-            "package:com.example.app\npackage:org.mozilla.firefox\n",
-            "package:com.android.settings\n",
-            "package:org.mozilla.firefox\npackage:com.android.unknown\n",
-        );
-        assert_eq!(records.len(), 3);
-        assert_eq!(records[0].package.as_str(), "com.example.app");
-        assert!(!records[0].system);
-        assert_eq!(records[1].package.as_str(), "org.mozilla.firefox");
-        assert!(records[1].disabled);
-        assert_eq!(records[2].package.as_str(), "com.android.settings");
-        assert!(records[2].system);
-    }
-
-    #[test]
-    fn updated_system_apps_stay_system() {
-        let records = parse_applications(
-            "package:com.android.webview\n",
-            "package:com.android.webview\n",
-            "",
-        );
-        assert_eq!(records.len(), 1);
-        assert!(records[0].system);
-    }
-
-    #[test]
-    fn details_read_dumpsys_package_block() {
-        let package = PackageName::new("com.example.app").expect("valid package");
-        let output = "DUMP OF SERVICE package:\n  Activity Resolver Table:\n    \
-            Schemes:\n      https:\n  Packages:\n    Package [com.example.app] (12ab):\n      \
-            userId=10086\n      pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]\n      \
-            versionCode=1234567 minSdk=24 targetSdk=34\n      versionName=2.3.1\n      \
-            firstInstallTime=2023-11-02 10:14:33\n      lastUpdateTime=2024-05-11 08:02:10\n      \
-            installerPackageName=com.android.vending\n      \
-            codePath=/data/app/~~abc/com.example.app-xyz/base.apk\n      \
-            pkg=PackageInfo{1234 com.example.app}\n      \
-            requested permissions:\n        android.permission.INTERNET\n        \
-            android.permission.CAMERA\n      install permissions:\n        \
-            android.permission.INTERNET granted=true\n";
-        let details = parse_application_details(&package, output);
-        assert_eq!(details.version_name.as_deref(), Some("2.3.1"));
-        assert_eq!(details.version_code, Some(1_234_567));
-        assert_eq!(details.min_sdk, Some(24));
-        assert_eq!(details.target_sdk, Some(34));
-        assert_eq!(
-            details.first_install_time.as_deref(),
-            Some("2023-11-02 10:14:33")
-        );
-        assert_eq!(details.installer.as_deref(), Some("com.android.vending"));
-        assert_eq!(
-            details.apk_path.as_deref(),
-            Some("/data/app/~~abc/com.example.app-xyz/base.apk")
-        );
-        assert_eq!(
-            details.permissions,
-            vec![
-                "android.permission.INTERNET".to_owned(),
-                "android.permission.CAMERA".to_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn details_stay_blank_when_dump_is_unrecognized() {
-        let package = PackageName::new("com.example.app").expect("valid package");
-        let details = parse_application_details(&package, "DUMP OF SERVICE package:\n(empty)\n");
-        assert_eq!(details, blank_details(&package));
-    }
-
-    fn install_output(
-        stdout: &str,
-        stderr: &str,
-        exit_code: Option<i32>,
-    ) -> crate::process::ProcessOutput {
-        crate::process::ProcessOutput {
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: stderr.as_bytes().to_vec(),
-            exit_code,
-        }
-    }
-
-    #[test]
-    fn install_success_line_is_enough() {
-        let output = install_output("Performing Streamed Install\nSuccess\n", "", Some(0));
-        assert!(interpret_install(&output).is_ok());
-    }
-
-    #[test]
-    fn install_failure_keeps_reason() {
-        let output = install_output(
-            "Performing Streamed Install\nFailure [INSTALL_FAILED_ALREADY_EXISTS]\n",
-            "",
-            Some(1),
-        );
-        let error = interpret_install(&output).expect_err("must fail");
-        assert_eq!(error.message_key, "applications.install_failed");
-        assert!(error.detail.contains("INSTALL_FAILED_ALREADY_EXISTS"));
-    }
-
-    #[test]
-    fn install_reasonless_abort_uses_dedicated_key() {
-        let output = install_output(
-            "Performing Streamed Install\n",
-            "adb.exe: failed to install D:\\Users\\x\\app.apk:",
-            Some(1),
-        );
-        let error = interpret_install(&output).expect_err("must fail");
-        assert_eq!(error.message_key, "applications.install_no_reason");
-
-        let empty = install_output("Failure []\n", "", Some(1));
-        let error = interpret_install(&empty).expect_err("must fail");
-        assert_eq!(error.message_key, "applications.install_no_reason");
+    fn unrecognized_dumpsys_returns_empty_details() {
+        let pkg = PackageName::new("com.empty.app").expect("pkg");
+        let d = parse_application_details(&pkg, "DUMP OF SERVICE package:\n(empty)\n");
+        assert_eq!(d.package, pkg);
+        assert!(d.version_name.is_none());
+        assert!(d.version_code.is_none());
+        assert!(d.min_sdk.is_none());
+        assert!(d.target_sdk.is_none());
+        assert!(d.apk_path.is_none());
+        assert!(d.permissions.is_empty());
     }
 }

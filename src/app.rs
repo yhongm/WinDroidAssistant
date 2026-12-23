@@ -16,6 +16,36 @@ const PREFS_STORAGE_KEY: &str = "winadb_prefs_v1";
 const REPAINT_ACTIVE: Duration = Duration::from_millis(33);
 const REPAINT_IDLE: Duration = Duration::from_millis(250);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Language {
+    #[default]
+    Zh,
+    En,
+}
+
+impl Language {
+    pub(crate) fn tr(self, zh: &'static str, en: &'static str) -> &'static str {
+        match self {
+            Self::Zh => zh,
+            Self::En => en,
+        }
+    }
+
+    pub(crate) fn toggle(self) -> Self {
+        match self {
+            Self::Zh => Self::En,
+            Self::En => Self::Zh,
+        }
+    }
+
+    pub(crate) fn button_label(self) -> &'static str {
+        match self {
+            Self::Zh => "EN",
+            Self::En => "中文",
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PersistedPrefs {
     compact_ui: bool,
@@ -26,6 +56,8 @@ struct PersistedPrefs {
     mirror_zoom: MirrorZoom,
     hide_system_apps: bool,
     connect_input: String,
+    #[serde(default)]
+    language: Language,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,12 +78,12 @@ pub(crate) enum MirrorZoom {
 }
 
 impl MirrorZoom {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Fit => "等比自适应",
-            Self::Percent50 => "等比 50%",
-            Self::Percent75 => "等比 75%",
-            Self::Percent100 => "原尺寸 100%",
+            Self::Fit => lang.tr("等比自适应", "Fit"),
+            Self::Percent50 => lang.tr("等比 50%", "50%"),
+            Self::Percent75 => lang.tr("等比 75%", "75%"),
+            Self::Percent100 => lang.tr("原尺寸 100%", "100%"),
         }
     }
 }
@@ -102,6 +134,8 @@ pub struct WinAdbApp {
     pub(crate) show_right_workspace: bool,
     pub(crate) compact_ui: bool,
     pub(crate) mirror_only: bool,
+    pub(crate) show_about: bool,
+    pub(crate) language: Language,
     pub(crate) pair_dialog_open: bool,
     last_mirror_only_chrome: Option<bool>,
     #[cfg(not(windows))]
@@ -180,6 +214,8 @@ impl WinAdbApp {
             show_right_workspace: true,
             compact_ui: std::env::var_os("WINADB_COMPACT_UI").is_some(),
             mirror_only: false,
+            show_about: false,
+            language: Language::default(),
             pair_dialog_open: false,
             last_mirror_only_chrome: None,
             #[cfg(not(windows))]
@@ -231,6 +267,7 @@ impl WinAdbApp {
             app.stream_bit_rate = prefs.stream_bit_rate;
             app.mirror_zoom = prefs.mirror_zoom;
             app.hide_system_apps = prefs.hide_system_apps;
+            app.language = prefs.language;
             if !prefs.connect_input.trim().is_empty() {
                 app.connect_input = prefs.connect_input;
             }
@@ -595,6 +632,7 @@ impl eframe::App for WinAdbApp {
             mirror_zoom: self.mirror_zoom,
             hide_system_apps: self.hide_system_apps,
             connect_input: self.connect_input.clone(),
+            language: self.language,
         };
         if let Ok(json) = serde_json::to_string(&prefs) {
             storage.set_string(PREFS_STORAGE_KEY, json);

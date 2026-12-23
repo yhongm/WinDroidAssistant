@@ -244,11 +244,12 @@ impl WinAdbApp {
     }
 
     pub(crate) fn draw_mirror_pod(&mut self, ctx: &egui::Context) {
+        let lang = self.language;
         egui::CentralPanel::default().show(ctx, |ui| {
             let (dev_w, dev_h) = self.device_reference_size();
 
             aligned_row(ui, |ui| {
-                ui.heading("远程桌面");
+                ui.heading(lang.tr("远程桌面", "Mirror"));
                 ui.label(
                     RichText::new(layout::mirror_window_info(
                         self.mirror_running,
@@ -263,16 +264,22 @@ impl WinAdbApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.mirror_running || self.mirror_connecting {
                         let btn_label = if self.mirror_connecting {
-                            "取消连接"
+                            lang.tr("取消连接", "Cancel")
                         } else {
-                            "停止投屏"
+                            lang.tr("停止投屏", "Stop")
                         };
                         if icon_button(ui, Icon::Stop, btn_label, self.compact_ui, None).clicked() {
                             self.mirror_connecting = false;
                             self.send(Command::StopMirror);
                         }
-                    } else if icon_button(ui, Icon::Play, "开始投屏", self.compact_ui, Some(ACCENT))
-                        .clicked()
+                    } else if icon_button(
+                        ui,
+                        Icon::Play,
+                        lang.tr("开始投屏", "Start"),
+                        self.compact_ui,
+                        Some(ACCENT),
+                    )
+                    .clicked()
                     {
                         self.restart_mirror_with_prefs();
                     }
@@ -281,15 +288,25 @@ impl WinAdbApp {
 
             aligned_wrap_row(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let current_res_label = STREAM_RES_OPTIONS
-                    .iter()
-                    .find(|(val, _)| *val == self.stream_max_size)
-                    .map_or("1280p", |(_, label)| *label);
+                let current_res_label = match self.stream_max_size {
+                    None => lang.tr("原生", "Native"),
+                    Some(1920) => "1920p",
+                    Some(1280) => "1280p",
+                    Some(960) => "960p",
+                    Some(720) => "720p",
+                    Some(540) => "540p",
+                    _ => "1280p",
+                };
                 egui::ComboBox::from_id_salt("stream_res_combo")
                     .width(62.0)
                     .selected_text(current_res_label)
                     .show_ui(ui, |ui| {
                         for (val, label) in STREAM_RES_OPTIONS {
+                            let label = if val.is_none() {
+                                lang.tr("原生", "Native")
+                            } else {
+                                label
+                            };
                             if ui
                                 .selectable_value(&mut self.stream_max_size, val, label)
                                 .changed()
@@ -322,9 +339,9 @@ impl WinAdbApp {
                     .on_hover_text("投屏 H.264 视频流目标码率");
 
                 let zoom_label = if self.mirror_manual_scale.is_some() {
-                    "鼠标缩放"
+                    lang.tr("鼠标缩放", "Custom")
                 } else {
-                    self.mirror_zoom.label()
+                    self.mirror_zoom.label(lang)
                 };
                 egui::ComboBox::from_id_salt("mirror_zoom_combo")
                     .width(86.0)
@@ -337,7 +354,7 @@ impl WinAdbApp {
                             MirrorZoom::Percent100,
                         ] {
                             if ui
-                                .selectable_value(&mut self.mirror_zoom, zoom, zoom.label())
+                                .selectable_value(&mut self.mirror_zoom, zoom, zoom.label(lang))
                                 .changed()
                             {
                                 self.mirror_manual_scale = None;
@@ -345,13 +362,16 @@ impl WinAdbApp {
                         }
                     })
                     .response
-                    .on_hover_text("拖动画面右下角可按原设备比例调整大小");
+                    .on_hover_text(lang.tr(
+                        "拖动画面右下角可按原设备比例调整大小",
+                        "Drag bottom-right corner to resize proportionally",
+                    ));
 
                 if icon_toggle(
                     ui,
                     &mut self.show_wm_controls,
                     Icon::Sliders,
-                    "屏幕参数",
+                    lang.tr("屏幕参数", "Display"),
                     self.compact_ui,
                 )
                 .on_hover_text("修改手机/模拟器系统分辨率 (wm size) 与屏幕密度 (wm density)")
@@ -406,18 +426,24 @@ impl WinAdbApp {
                                 ui.add(egui::Spinner::new().size(24.0).color(ACCENT));
                                 ui.add_space(8.0);
                                 ui.label(
-                                    RichText::new("正在连接设备投屏流，请稍候…")
-                                        .small()
-                                        .color(ACCENT),
+                                    RichText::new(lang.tr(
+                                        "正在连接设备投屏流，请稍候…",
+                                        "Connecting to device stream…",
+                                    ))
+                                    .small()
+                                    .color(ACCENT),
                                 );
                             });
                         } else {
                             ui.vertical_centered(|ui| {
                                 ui.add_space((viewport_size.y * 0.44).max(20.0));
                                 ui.label(
-                                    RichText::new("选择设备后自动投屏\n或点击右上「开始投屏」")
-                                        .small()
-                                        .color(MUTED),
+                                    RichText::new(lang.tr(
+                                        "选择设备后自动投屏\n或点击右上「开始投屏」",
+                                        "Select a device to mirror\nor click \"Start\" above",
+                                    ))
+                                    .small()
+                                    .color(MUTED),
                                 );
                             });
                         }
@@ -479,6 +505,7 @@ impl WinAdbApp {
             (MIRROR_NAV_ROW_W + 76.0).min(total_w)
         };
         let pad = ((total_w - row_w) * 0.5).max(0.0);
+        let lang = self.language;
         aligned_wrap_row(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             ui.add_space(pad);
@@ -487,7 +514,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::Back,
-                "返回",
+                lang.tr("返回", "Back"),
                 keycode::BACK,
                 nav_compact,
                 btn_h,
@@ -496,7 +523,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::Home,
-                "桌面",
+                lang.tr("桌面", "Home"),
                 keycode::HOME,
                 nav_compact,
                 btn_h,
@@ -505,7 +532,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::Recents,
-                "多任务",
+                lang.tr("多任务", "Recents"),
                 keycode::APP_SWITCH,
                 nav_compact,
                 btn_h,
@@ -514,7 +541,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::Power,
-                "电源",
+                lang.tr("电源", "Power"),
                 keycode::POWER,
                 nav_compact,
                 btn_h,
@@ -523,7 +550,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::VolumeUp,
-                "音量+",
+                lang.tr("音量+", "Vol+"),
                 keycode::VOLUME_UP,
                 nav_compact,
                 btn_h,
@@ -532,7 +559,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::VolumeDown,
-                "音量-",
+                lang.tr("音量-", "Vol-"),
                 keycode::VOLUME_DOWN,
                 nav_compact,
                 btn_h,
@@ -541,7 +568,7 @@ impl WinAdbApp {
                 ui,
                 self,
                 Icon::Menu,
-                "菜单",
+                lang.tr("菜单", "Menu"),
                 keycode::MENU,
                 nav_compact,
                 btn_h,

@@ -212,7 +212,7 @@ impl Backend {
         let context = self.context.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
-            let result = if let Some((host, port)) = parse_endpoint(&serial_str)
+            let result = if let Some((host, port)) = parse_explicit_endpoint(&serial_str)
                 && let Ok(endpoint) = AdbEndpoint::new(host, port)
             {
                 transport
@@ -220,7 +220,7 @@ impl Backend {
                     .await
                     .map_err(|error| format_error(&error))
             } else {
-                // 支持 mDNS/TLS 序列号（例如 adb-xxx._adb-tls-connect._tcp）直接 disconnect
+                // mDNS/TLS 序列号（例如 adb-xxx._adb-tls-connect._tcp）不含端口，直接 disconnect
                 disconnect_serial_raw(&adb_exe, &serial_str).await
             };
             match result {
@@ -460,6 +460,17 @@ async fn watch_qr_pairing(
     .await;
 }
 
+/// 仅在序列号显式包含 `:port` 时解析为端点；避免给 mDNS/TLS 或 USB 序列号误补 `:5555`。
+fn parse_explicit_endpoint(serial: &str) -> Option<(String, u16)> {
+    let trimmed = serial.trim();
+    let (host, port_str) = trimmed.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    let port = port_str.parse::<u16>().ok()?;
+    (port > 0).then(|| (host.to_owned(), port))
+}
+
 async fn disconnect_serial_raw(adb: &std::path::Path, serial: &str) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new(adb);
     cmd.args(["disconnect", serial]);
@@ -557,5 +568,19 @@ mod tests {
             decide_device_selection(&multi, None, 0, false, false),
             SelectionDecision::None
         );
+    }
+
+    #[test]
+    fn explicit_endpoint_rejects_mdns_and_usb_serials() {
+        assert_eq!(
+            parse_explicit_endpoint("192.168.1.20:5555"),
+            Some(("192.168.1.20".to_owned(), 5555))
+        );
+        assert_eq!(
+            parse_explicit_endpoint("adb-1cad2d37-GibFOq._adb-tls-connect._tcp"),
+            None
+        );
+        assert_eq!(parse_explicit_endpoint("emulator-5554"), None);
+        assert_eq!(parse_explicit_endpoint("192.168.1.20:0"), None);
     }
 }

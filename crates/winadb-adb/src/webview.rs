@@ -1,45 +1,12 @@
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{collections::BTreeSet, ffi::OsString, path::Path, time::Duration};
 
 use winadb_domain::{BridgeError, DeviceSerial, ErrorCode};
 
 use crate::process::run_bounded;
 
-const STDERR_CAP: usize = 16 * 1024;
-const STDOUT_CAP: usize = 1024 * 1024;
-
-fn serial_forward_args(serial: &DeviceSerial, rest: &[String]) -> Vec<std::ffi::OsString> {
-    let mut arguments = vec![
-        std::ffi::OsString::from("-s"),
-        std::ffi::OsString::from(serial.as_str()),
-        std::ffi::OsString::from("forward"),
-    ];
-    arguments.extend(rest.iter().map(std::ffi::OsString::from));
-    arguments
-}
-
-async fn run_forward(
-    executable: &Path,
-    serial: &DeviceSerial,
-    rest: &[String],
-    timeout: Duration,
-) -> Result<(), BridgeError> {
-    let output = run_bounded(
-        executable,
-        serial_forward_args(serial, rest),
-        timeout,
-        STDOUT_CAP,
-        STDERR_CAP,
-    )
-    .await?;
-    if output.exit_code != Some(0) {
-        return Err(BridgeError::new(
-            ErrorCode::AdbFailed,
-            "webview.forward_failed",
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(())
-}
+const MAX_OUT: usize = 1024 * 1024;
+const MAX_ERR: usize = 16 * 1024;
+const DEVTOOLS_MARKER: &str = "devtools_remote";
 
 pub(crate) async fn forward_port(
     executable: &Path,
@@ -48,13 +15,14 @@ pub(crate) async fn forward_port(
     socket: &str,
     timeout: Duration,
 ) -> Result<(), BridgeError> {
-    run_forward(
-        executable,
-        serial,
-        &[format!("tcp:{port}"), format!("localabstract:{socket}")],
-        timeout,
-    )
-    .await
+    let args = vec![
+        OsString::from("-s"),
+        OsString::from(serial.as_str()),
+        OsString::from("forward"),
+        OsString::from(format!("tcp:{port}")),
+        OsString::from(format!("localabstract:{socket}")),
+    ];
+    exec_forward(executable, args, timeout).await
 }
 
 pub(crate) async fn remove_forward(
@@ -63,13 +31,30 @@ pub(crate) async fn remove_forward(
     port: u16,
     timeout: Duration,
 ) -> Result<(), BridgeError> {
-    run_forward(
-        executable,
-        serial,
-        &["--remove".to_owned(), format!("tcp:{port}")],
-        timeout,
-    )
-    .await
+    let args = vec![
+        OsString::from("-s"),
+        OsString::from(serial.as_str()),
+        OsString::from("forward"),
+        OsString::from("--remove"),
+        OsString::from(format!("tcp:{port}")),
+    ];
+    exec_forward(executable, args, timeout).await
+}
+
+async fn exec_forward(
+    executable: &Path,
+    args: Vec<OsString>,
+    timeout: Duration,
+) -> Result<(), BridgeError> {
+    let out = run_bounded(executable, args, timeout, MAX_OUT, MAX_ERR).await?;
+    if out.exit_code == Some(0) {
+        return Ok(());
+    }
+    Err(BridgeError::new(
+        ErrorCode::AdbFailed,
+        "webview.forward_failed",
+        String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+    ))
 }
 
 pub(crate) async fn list_devtools_sockets(
@@ -77,76 +62,52 @@ pub(crate) async fn list_devtools_sockets(
     serial: &DeviceSerial,
     timeout: Duration,
 ) -> Result<Vec<String>, BridgeError> {
-    let output = run_bounded(
-        executable,
-        ["-s", serial.as_str(), "shell", "cat", "/proc/net/unix"]
-            .into_iter()
-            .map(std::ffi::OsString::from)
-            .collect(),
-        timeout,
-        STDOUT_CAP,
-        STDERR_CAP,
-    )
-    .await?;
-    Ok(parse_unix_sockets(&String::from_utf8_lossy(&output.stdout)))
+    let args = ["-s", serial.as_str(), "shell", "cat", "/proc/net/unix"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    let out = run_bounded(executable, args, timeout, MAX_OUT, MAX_ERR).await?;
+    Ok(parse_unix_sockets(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// Collects abstract socket names that mention `devtools_remote`.
-///
-/// `/proc/net/unix` puts the path in the last column; abstract sockets are
-/// prefixed with `@`, which `localabstract:` does not use.
 pub fn parse_unix_sockets(table: &str) -> Vec<String> {
-    let mut names = BTreeSet::new();
-    for line in table.lines() {
-        if let Some(name) = socket_name_from_unix_row(line) {
-            names.insert(name);
-        }
-    }
-    names.into_iter().collect()
-}
-
-fn socket_name_from_unix_row(line: &str) -> Option<String> {
-    let path = line.split_whitespace().last()?;
-    if !path.contains("devtools_remote") {
-        return None;
-    }
-    let name = path.strip_prefix('@').unwrap_or(path);
-    (!name.is_empty()).then(|| name.to_owned())
+    table
+        .lines()
+        .filter_map(|row| row.split_whitespace().last())
+        .filter(|col| col.contains(DEVTOOLS_MARKER))
+        .map(|col| col.strip_prefix('@').unwrap_or(col))
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TABLE: &str =
-        "00000000: 00000002 00000000 00010000 0001 01  9793 @com.example.app_devtools_remote
-00000000: 00000002 00000000 00010000 0001 01 12345 @chrome_devtools_remote
-00000000: 00000003 00000000 00010000 0001 03 23456 /dev/socket/mdns
-00000000: 00000002 00000000 00010000 0001 01  9793 @com.example.app_devtools_remote
-short line
-";
-
     #[test]
-    fn unix_table_yields_unique_sorted_devtools_names() {
+    fn extracts_deduplicated_sorted_devtools_sockets() {
+        let raw = "\
+Num RefCount Protocol Flags Type St Inode Path
+0000: 02 00 00 01 01 10 @beta_devtools_remote
+0000: 02 00 00 01 01 11 @alpha_devtools_remote
+0000: 02 00 00 01 01 12 /dev/socket/other
+0000: 02 00 00 01 01 10 @beta_devtools_remote
+";
         assert_eq!(
-            parse_unix_sockets(TABLE),
-            vec!["chrome_devtools_remote", "com.example.app_devtools_remote",]
+            parse_unix_sockets(raw),
+            vec!["alpha_devtools_remote", "beta_devtools_remote"]
         );
     }
 
     #[test]
-    fn unix_table_ignores_rows_without_a_path() {
+    fn handles_empty_and_filesystem_paths() {
         assert!(parse_unix_sockets("").is_empty());
-        assert!(parse_unix_sockets("garbage columns only").is_empty());
-        assert!(parse_unix_sockets("Num RefCount Protocol Flags Type St Inode Path\n").is_empty());
-    }
-
-    #[test]
-    fn filesystem_devtools_path_keeps_the_slash_name() {
-        let table =
-            "00000000: 00000002 00000000 00010000 0001 01 1 /dev/socket/webview_devtools_remote\n";
+        let fs_row = "0000: 02 00 00 01 01 99 /dev/socket/webview_devtools_remote\n";
         assert_eq!(
-            parse_unix_sockets(table),
+            parse_unix_sockets(fs_row),
             vec!["/dev/socket/webview_devtools_remote"]
         );
     }

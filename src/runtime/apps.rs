@@ -15,9 +15,22 @@ impl Backend {
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
         let epoch_ref = Arc::clone(&self.selection_epoch);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                let result = winadb_ios::list_ios_apps(&serial).await;
+                if epoch_ref.load(Ordering::SeqCst) == epoch {
+                    match result {
+                        Ok(apps) => emit(&events, &context, Event::Apps(apps)).await,
+                        Err(err) => emit(&events, &context, Event::Error(err)).await,
+                    }
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             let result = transport.list_applications(&target.serial).await;
             if epoch_ref.load(Ordering::SeqCst) == epoch {
@@ -33,9 +46,27 @@ impl Backend {
         let Some(target) = self.require_online() else {
             return;
         };
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            let bundle = package.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::launch_ios_app(&serial, &bundle).await {
+                    Ok(pid) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::Status(format!("已启动 {bundle} (PID {pid})")),
+                        )
+                        .await;
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             match transport.launch_application(&target.serial, &package).await {
                 Ok(()) => {
@@ -55,9 +86,22 @@ impl Backend {
         let Some(target) = self.require_online() else {
             return;
         };
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            let bundle = package.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::stop_ios_app(&serial, &bundle).await {
+                    Ok(()) => {
+                        emit(&events, &context, Event::Status(format!("已停止 {bundle}"))).await;
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             match transport
                 .force_stop_application(&target.serial, &package)

@@ -36,6 +36,28 @@ impl WinAdbApp {
                 self.logcat_version = self.logcat_version.wrapping_add(1);
                 self.logcat_cached.clear();
             }
+            let can_copy = !self.logcat.is_empty();
+            ui.add_enabled_ui(can_copy, |ui| {
+                if icon_button(ui, Icon::Check, lang.tr("复制日志", "Copy"), compact, None)
+                    .on_hover_text(lang.tr(
+                        "复制当前筛选后的日志内容到剪贴板",
+                        "Copy filtered log text to clipboard",
+                    ))
+                    .clicked()
+                {
+                    let text = if !self.logcat_cached.is_empty() {
+                        self.logcat_cached.clone()
+                    } else {
+                        self.logcat.clone()
+                    };
+                    let lines = text.lines().count();
+                    ui.ctx().copy_text(text);
+                    self.status = match lang {
+                        crate::app::Language::Zh => format!("已复制 {lines} 行日志到剪贴板"),
+                        crate::app::Language::En => format!("Copied {lines} log lines to clipboard"),
+                    };
+                }
+            });
             ui.separator();
             ui.label(
                 RichText::new(lang.tr("级别:", "Level:"))

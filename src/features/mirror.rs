@@ -318,25 +318,28 @@ impl WinAdbApp {
                     .response
                     .on_hover_text("投屏视频流最大边像素（保持原设备宽高比）");
 
-                let current_br_label = STREAM_BITRATE_OPTIONS
-                    .iter()
-                    .find(|(val, _)| *val == self.stream_bit_rate)
-                    .map_or("8M", |(_, label)| *label);
-                egui::ComboBox::from_id_salt("stream_bitrate_combo")
-                    .width(50.0)
-                    .selected_text(current_br_label)
-                    .show_ui(ui, |ui| {
-                        for (val, label) in STREAM_BITRATE_OPTIONS {
-                            if ui
-                                .selectable_value(&mut self.stream_bit_rate, val, label)
-                                .changed()
-                            {
-                                self.restart_mirror_with_prefs();
+                let is_ios = self.is_selected_ios();
+                if !is_ios {
+                    let current_br_label = STREAM_BITRATE_OPTIONS
+                        .iter()
+                        .find(|(val, _)| *val == self.stream_bit_rate)
+                        .map_or("8M", |(_, label)| *label);
+                    egui::ComboBox::from_id_salt("stream_bitrate_combo")
+                        .width(50.0)
+                        .selected_text(current_br_label)
+                        .show_ui(ui, |ui| {
+                            for (val, label) in STREAM_BITRATE_OPTIONS {
+                                if ui
+                                    .selectable_value(&mut self.stream_bit_rate, val, label)
+                                    .changed()
+                                {
+                                    self.restart_mirror_with_prefs();
+                                }
                             }
-                        }
-                    })
-                    .response
-                    .on_hover_text("投屏 H.264 视频流目标码率");
+                        })
+                        .response
+                        .on_hover_text("投屏 H.264 视频流目标码率");
+                }
 
                 let zoom_label = if self.mirror_manual_scale.is_some() {
                     lang.tr("鼠标缩放", "Custom")
@@ -367,19 +370,20 @@ impl WinAdbApp {
                         "Drag bottom-right corner to resize proportionally",
                     ));
 
-                if icon_toggle(
-                    ui,
-                    &mut self.show_wm_controls,
-                    Icon::Sliders,
-                    lang.tr("屏幕参数", "Display"),
-                    self.compact_ui,
-                )
-                .on_hover_text("修改手机/模拟器系统分辨率 (wm size) 与屏幕密度 (wm density)")
-                .clicked()
+                if !is_ios
+                    && icon_toggle(
+                        ui,
+                        &mut self.show_wm_controls,
+                        Icon::Sliders,
+                        lang.tr("屏幕参数", "Display"),
+                        self.compact_ui,
+                    )
+                    .on_hover_text("修改手机/模拟器系统分辨率 (wm size) 与屏幕密度 (wm density)")
+                    .clicked()
                 {}
             });
 
-            if self.show_wm_controls {
+            if !self.is_selected_ios() && self.show_wm_controls {
                 self.draw_wm_controls_card(ui);
             }
 
@@ -499,7 +503,14 @@ impl WinAdbApp {
             screen_w.max(320.0).min(total_w),
             layout::MIRROR_NAV_COMPACT_W,
         );
-        let row_w = if nav_compact {
+        let is_ios = self.is_selected_ios();
+        let row_w = if is_ios {
+            if nav_compact {
+                (4.0_f32 * 32.0 + 3.0 * 4.0).min(total_w)
+            } else {
+                260.0_f32.min(total_w)
+            }
+        } else if nav_compact {
             (7.0_f32 * 32.0 + 6.0 * 4.0).min(total_w)
         } else {
             (MIRROR_NAV_ROW_W + 76.0).min(total_w)
@@ -510,15 +521,17 @@ impl WinAdbApp {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             ui.add_space(pad);
             let btn_h = CTRL_HEIGHT;
-            key_button(
-                ui,
-                self,
-                Icon::Back,
-                lang.tr("返回", "Back"),
-                keycode::BACK,
-                nav_compact,
-                btn_h,
-            );
+            if !is_ios {
+                key_button(
+                    ui,
+                    self,
+                    Icon::Back,
+                    lang.tr("返回", "Back"),
+                    keycode::BACK,
+                    nav_compact,
+                    btn_h,
+                );
+            }
             key_button(
                 ui,
                 self,
@@ -528,15 +541,17 @@ impl WinAdbApp {
                 nav_compact,
                 btn_h,
             );
-            key_button(
-                ui,
-                self,
-                Icon::Recents,
-                lang.tr("多任务", "Recents"),
-                keycode::APP_SWITCH,
-                nav_compact,
-                btn_h,
-            );
+            if !is_ios {
+                key_button(
+                    ui,
+                    self,
+                    Icon::Recents,
+                    lang.tr("多任务", "Recents"),
+                    keycode::APP_SWITCH,
+                    nav_compact,
+                    btn_h,
+                );
+            }
             key_button(
                 ui,
                 self,
@@ -564,15 +579,17 @@ impl WinAdbApp {
                 nav_compact,
                 btn_h,
             );
-            key_button(
-                ui,
-                self,
-                Icon::Menu,
-                lang.tr("菜单", "Menu"),
-                keycode::MENU,
-                nav_compact,
-                btn_h,
-            );
+            if !is_ios {
+                key_button(
+                    ui,
+                    self,
+                    Icon::Menu,
+                    lang.tr("菜单", "Menu"),
+                    keycode::MENU,
+                    nav_compact,
+                    btn_h,
+                );
+            }
         });
     }
 
@@ -589,7 +606,19 @@ impl WinAdbApp {
             egui::Image::from_texture(texture)
                 .fit_to_exact_size(display)
                 .paint_at(ui, rect);
-            self.handle_pointer(ui, rect, &response);
+            let grip = egui::Rect::from_min_size(
+                rect.right_bottom() - Vec2::splat(MIRROR_HANDLE),
+                Vec2::splat(MIRROR_HANDLE),
+            );
+            let on_grip = ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .or_else(|| i.pointer.latest_pos())
+                    .is_some_and(|p| grip.contains(p))
+            });
+            if !on_grip {
+                self.handle_pointer(ui, rect, &response);
+            }
         } else {
             egui::ScrollArea::both()
                 .id_salt("mirror_zoom_scroll")

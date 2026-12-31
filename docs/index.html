@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WinDroidAssistant — Android &amp; iOS 桌面投屏控制助手</title>
+  <meta name="description" content="轻量、跨平台的 Windows 与 macOS 桌面工具，一站式管理 Android 与 iOS 17+ 远程投屏、触控、文件、应用与实时日志。" />
+  <link rel="icon" type="image/png" href="assets/app-icon-256.png" />
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-soft: #eef2f6;
+      --line: rgba(15, 23, 42, 0.09);
+      --line-strong: rgba(15, 23, 42, 0.16);
+      --text: #0f172a;
+      --muted: #526071;
+      --accent: #0f766e;
+      --accent-bright: #14b8a6;
+      --accent-soft: rgba(15, 118, 110, 0.09);
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-lg: 0 28px 70px rgba(15, 23, 42, 0.12), 0 4px 16px rgba(15, 23, 42, 0.06);
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-sm: 10px;
+      --max-w: 1080px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0c0f13;
+      --surface: #141920;
+      --surface-soft: #1b222c;
+      --line: rgba(226, 232, 240, 0.09);
+      --line-strong: rgba(226, 232, 240, 0.18);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #2dd4bf;
+      --accent-bright: #5eead4;
+      --accent-soft: rgba(45, 212, 191, 0.12);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.52), 0 4px 16px rgba(0, 0, 0, 0.32);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(880px 380px at 50% -120px, var(--accent-soft), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: min(var(--max-w), calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    /* Floating Header */
+    header {
+      position: sticky;
+      top: 14px;
+      z-index: 40;
+      margin-top: 14px;
+    }
+
+    .nav-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 58px;
+      padding: 0 14px 0 18px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--surface) 84%, transparent);
+      backdrop-filter: blur(18px) saturate(150%);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill-btn {
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .pill-btn:hover {
+      border-color: var(--line-strong);
+      transform: translateY(-1px);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 68px 0 36px;
+      text-align: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 22px;
+    }
+
+    .hero h1 {
+      font-size: clamp(34px, 5.4vw, 60px);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+      max-width: 780px;
+      margin: 0 auto 18px;
+    }
+
+    .hero h1 em {
+      font-style: normal;
+      background: linear-gradient(120deg, var(--accent), var(--accent-bright));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-sub {
+      font-size: clamp(15.5px, 1.9vw, 18px);
+      color: var(--muted);
+      max-width: 610px;
+      margin: 0 auto 30px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 46px;
+      padding: 0 24px;
+      border-radius: 12px;
+      font-size: 14.5px;
+      font-weight: 600;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+    }
+
+    .btn-primary {
+      background: var(--text);
+      border-color: var(--text);
+      color: var(--bg);
+    }
+
+    [data-theme="dark"] .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #05201c;
+    }
+
+    .hero-meta {
+      margin-top: 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Window Preview */
+    .preview-wrap {
+      margin: 42px auto 0;
+      max-width: 1000px;
+    }
+
+    .switcher {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+
+    .switch-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .switch-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--line-strong);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .window-shell {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+
+    .window-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 38px;
+      padding: 0 14px;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .dots {
+      display: flex;
+      gap: 7px;
+    }
+
+    .dots i {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: color-mix(in srgb, var(--muted) 35%, transparent);
+    }
+
+    .window-shell img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .window-shell img.hidden {
+      display: none;
+    }
+
+    /* Sections */
+    section {
+      padding: 78px 0 0;
+    }
+
+    .section-head {
+      max-width: 600px;
+      margin-bottom: 30px;
+    }
+
+    .section-head.center {
+      text-align: center;
+      margin: 0 auto 34px;
+    }
+
+    .section-head h2 {
+      font-size: clamp(26px, 3.2vw, 36px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+      margin-bottom: 10px;
+    }
+
+    .section-head p {
+      font-size: 15px;
+      color: var(--muted);
+    }
+
+    /* Bento Grid */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 16px;
+    }
+
+    .tile {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+
+    .tile:hover {
+      transform: translateY(-2px);
+      border-color: var(--line-strong);
+    }
+
+    .span-7 { grid-column: span 7; }
+    .span-5 { grid-column: span 5; }
+    .span-4 { grid-column: span 4; }
+    .span-6 { grid-column: span 6; }
+
+    .tile-tag {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 9px;
+      border-radius: 6px;
+      margin-bottom: 14px;
+    }
+
+    .tile h3 {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .tile p {
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+
+    /* Download Cards */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .dl-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .dl-card h3 {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .dl-card p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .dl-note {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+      background: var(--surface-soft);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      line-height: 1.55;
+    }
+
+    .dl-note code {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    /* Wireless Steps */
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .step {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 24px;
+    }
+
+    .step-index {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--accent);
+      letter-spacing: 0.08em;
+      margin-bottom: 10px;
+    }
+
+    .step h3 {
+      font-size: 16.5px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .step p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Shortcuts Strip */
+    .shortcut-list {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+    }
+
+    .shortcut {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 16px 14px;
+      text-align: center;
+    }
+
+    kbd {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 7px;
+      background: var(--surface-soft);
+      border: 1px solid var(--line-strong);
+      color: var(--text);
+      margin-bottom: 8px;
+    }
+
+    .shortcut span {
+      display: block;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 84px;
+      padding: 28px 0 42px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .foot-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .foot-links a:hover {
+      color: var(--accent);
+    }
+
+    @media (max-width: 920px) {
+      .span-7, .span-5, .span-4, .span-6 { grid-column: span 12; }
+      .dl-grid, .steps { grid-template-columns: 1fr; }
+      .shortcut-list { grid-template-columns: repeat(2, 1fr); }
+      .nav-links { display: none; }
+    }
+
+    @media (max-width: 540px) {
+      .shortcut-list { grid-template-columns: 1fr; }
+      .container { width: calc(100% - 28px); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <div class="nav-pill">
+        <a class="brand" href="#">
+          <img src="assets/app-icon-256.png" alt="WinDroidAssistant" />
+          <span>WinDroidAssistant</span>
+        </a>
+        <nav class="nav-links">
+          <a href="#features" data-zh="功能一览" data-en="Features">功能一览</a>
+          <a href="#download" data-zh="下载安装" data-en="Download">下载安装</a>
+          <a href="#wireless" data-zh="iOS 无线" data-en="iOS Wireless">iOS 无线</a>
+          <a href="#shortcuts" data-zh="快捷键" data-en="Shortcuts">快捷键</a>
+        </nav>
+        <div class="nav-actions">
+          <button class="pill-btn" id="langBtn" type="button">EN</button>
+          <button class="pill-btn" id="themeBtn" type="button" aria-label="Toggle theme">☾</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="eyebrow" data-zh="v0.1.1 · Windows &amp; macOS 开箱即用" data-en="v0.1.1 · Ready for Windows &amp; macOS">v0.1.1 · Windows &amp; macOS 开箱即用</div>
+      <h1 data-zh="连接手机，<em>只需一个桌面窗口</em>" data-en="Android &amp; iOS control, <em>in one calm window</em>">连接手机，<em>只需一个桌面窗口</em></h1>
+      <p class="hero-sub" data-zh="同时支持 Android 与 iOS 17+ 的轻量桌面助手。低延迟投屏、触控、无线配对、文件传输、应用管理与实时日志，下载即用。" data-en="A lightweight desktop companion for Android and iOS 17+. Low-latency mirroring, touch control, wireless pairing, files, apps, and live logs — ready right out of the box.">
+        同时支持 Android 与 iOS 17+ 的轻量桌面助手。低延迟投屏、触控、无线配对、文件传输、应用管理与实时日志，下载即用。
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#download" data-zh="立即下载" data-en="Download Now">立即下载</a>
+        <a class="btn" href="https://github.com/yhongm/WinDroidAssistant" target="_blank" rel="noreferrer" data-zh="查看 GitHub" data-en="View on GitHub">查看 GitHub</a>
+      </div>
+      <div class="hero-meta" data-zh="免费开源 (MIT) · 内置 ADB 与运行时组件 · 无控制台黑框" data-en="Open source (MIT) · Bundled ADB &amp; runtime · Zero console flashes">免费开源 (MIT) · 内置 ADB 与运行时组件 · 无控制台黑框</div>
+
+      <div class="preview-wrap">
+        <div class="switcher" role="tablist">
+          <button class="switch-btn active" type="button" data-shot="win">Windows</button>
+          <button class="switch-btn" type="button" data-shot="mac">macOS</button>
+        </div>
+        <div class="window-shell">
+          <div class="window-bar">
+            <div class="dots"><i></i><i></i><i></i></div>
+            <span id="winCaption">WinDroidAssistant — Windows</span>
+            <span></span>
+          </div>
+          <img id="shot-win" src="assets/windows-main.jpg" alt="WinDroidAssistant Windows 界面预览" />
+          <img id="shot-mac" class="hidden" src="assets/macos-main.jpg" alt="WinDroidAssistant macOS 界面预览" />
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-head">
+        <h2 data-zh="把常用的手机操作，都放到手边" data-en="Everything you need, neatly arranged">把常用的手机操作，都放到手边</h2>
+        <p data-zh="Android 与 iOS 共用同一套清晰直观的桌面工作台，按设备平台自动切换对应能力。" data-en="One clean interface for both platforms, adapting controls and panels automatically to the connected device.">Android 与 iOS 共用同一套清晰直观的桌面工作台，按设备平台自动切换对应能力。</p>
+      </div>
+      <div class="bento">
+        <article class="tile span-7">
+          <div class="tile-tag" data-zh="双端投屏" data-en="Mirroring">双端投屏</div>
+          <h3 data-zh="低延迟画面与丝滑触控" data-en="Low-latency mirroring &amp; touch control">低延迟画面与丝滑触控</h3>
+          <p data-zh="支持 Android 与 iOS 17+ 实时投屏、鼠标点击/滑动/滚轮、物理按键与一键截图，自动保存 PNG 到系统下载目录；切换「仅远程桌面」可变成无边框悬浮手机窗。" data-en="Real-time mirroring for Android and iOS 17+ with click, drag, scroll, hardware buttons, and one-click screenshots saved straight to Downloads. Switch to Mirror-Only for a floating borderless phone window.">支持 Android 与 iOS 17+ 实时投屏、鼠标点击/滑动/滚轮、物理按键与一键截图，自动保存 PNG 到系统下载目录；切换「仅远程桌面」可变成无边框悬浮手机窗。</p>
+        </article>
+        <article class="tile span-5">
+          <div class="tile-tag" data-zh="无线连接" data-en="Wireless">无线连接</div>
+          <h3 data-zh="告别数据线束缚" data-en="Cut the cable">告别数据线束缚</h3>
+          <p data-zh="Android 11+ 支持扫码无线配对与 mDNS 自动发现；iOS 17+ 一次配对后即可通过局域网 Wi-Fi 直连投屏与控制。" data-en="QR code pairing and mDNS discovery for Android 11+. iOS 17+ connects straight over Wi-Fi after a one-time pairing.">Android 11+ 支持扫码无线配对与 mDNS 自动发现；iOS 17+ 一次配对后即可通过局域网 Wi-Fi 直连投屏与控制。</p>
+        </article>
+        <article class="tile span-4">
+          <div class="tile-tag" data-zh="文件管理" data-en="Files">文件管理</div>
+          <h3 data-zh="浏览、上传与下载" data-en="Browse, push &amp; pull">浏览、上传与下载</h3>
+          <p data-zh="支持目录浏览、新建文件夹、重命名、删除及文件互传；iOS 端在有线与无线模式下均可用。" data-en="Browse folders, create directories, rename, delete, and transfer files over both USB and Wi-Fi.">支持目录浏览、新建文件夹、重命名、删除及文件互传；iOS 端在有线与无线模式下均可用。</p>
+        </article>
+        <article class="tile span-4">
+          <div class="tile-tag" data-zh="应用管理" data-en="Apps">应用管理</div>
+          <h3 data-zh="列表过滤与启停" data-en="Search, launch &amp; stop">列表过滤与启停</h3>
+          <p data-zh="快速检索已安装应用、隐藏系统应用、一键启动或停止；Android 端另支持直接安装 APK。" data-en="Filter installed apps, hide system apps, launch or stop instantly. Android also supports APK installation.">快速检索已安装应用、隐藏系统应用、一键启动或停止；Android 端另支持直接安装 APK。</p>
+        </article>
+        <article class="tile span-4">
+          <div class="tile-tag" data-zh="实时日志" data-en="Logs">实时日志</div>
+          <h3 data-zh="抓取、筛选与复制" data-en="Stream, filter &amp; copy">抓取、筛选与复制</h3>
+          <p data-zh="实时采集 Android Logcat 与 iOS syslog，支持关键字/级别过滤并一键复制全部筛选结果。" data-en="Stream Android Logcat and iOS syslog live with keyword/level filtering and one-click clipboard copy.">实时采集 Android Logcat 与 iOS syslog，支持关键字/级别过滤并一键复制全部筛选结果。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="section-head">
+        <h2 data-zh="下载安装" data-en="Download &amp; Install">下载安装</h2>
+        <p data-zh="选择对应系统的安装包，无需配置开发环境。" data-en="Grab the installer for your platform — no developer setup required.">选择对应系统的安装包，无需配置开发环境。</p>
+      </div>
+      <div class="dl-grid">
+        <div class="dl-card">
+          <div>
+            <div class="tile-tag">Windows 10 / 11</div>
+            <h3 data-zh="Windows 安装包 (.exe)" data-en="Windows Installer (.exe)">Windows 安装包 (.exe)</h3>
+            <p data-zh="双击完成安装，已内置 ADB 与视频解码组件。连接 iPhone 时需安装 Microsoft Store「Apple 设备」或 iTunes。" data-en="Simple setup wizard with bundled ADB and video decoding components. For iPhone, install Apple Devices or iTunes.">双击完成安装，已内置 ADB 与视频解码组件。连接 iPhone 时需安装 Microsoft Store「Apple 设备」或 iTunes。</p>
+          </div>
+          <a class="btn btn-primary" href="https://github.com/yhongm/WinDroidAssistant/releases/latest" target="_blank" rel="noreferrer" data-zh="前往 Releases 下载 Windows 版" data-en="Download Windows Release">前往 Releases 下载 Windows 版</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <div class="tile-tag">macOS 13+ (Apple Silicon)</div>
+            <h3 data-zh="macOS 应用包 (.zip)" data-en="macOS App Bundle (.zip)">macOS 应用包 (.zip)</h3>
+            <p data-zh="解压后拖入「应用程序」即可使用，已内置 ADB 与动态库依赖。首次连接 iPhone 请在访达中点击「信任」。" data-en="Unzip and drag to Applications. ADB and runtime libraries are bundled inside. Trust your iPhone in Finder on first use.">解压后拖入「应用程序」即可使用，已内置 ADB 与动态库依赖。首次连接 iPhone 请在访达中点击「信任」。</p>
+            <div class="dl-note" data-zh="首次打开若提示无法验证开发者，请在终端执行一次：<code>xattr -cr /Applications/WinDroidAssistant.app</code>" data-en="If Gatekeeper warns on first launch, run once in Terminal: <code>xattr -cr /Applications/WinDroidAssistant.app</code>">
+              首次打开若提示无法验证开发者，请在终端执行一次：<code>xattr -cr /Applications/WinDroidAssistant.app</code>
+            </div>
+          </div>
+          <a class="btn btn-primary" href="https://github.com/yhongm/WinDroidAssistant/releases/latest" target="_blank" rel="noreferrer" data-zh="前往 Releases 下载 macOS 版" data-en="Download macOS Release">前往 Releases 下载 macOS 版</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="wireless">
+      <div class="section-head">
+        <h2 data-zh="iOS 17+ 无线连接只需 3 步" data-en="iOS 17+ wireless in 3 steps">iOS 17+ 无线连接只需 3 步</h2>
+        <p data-zh="首次配对完成后，日常使用无需反复插拔数据线。" data-en="Pair once and enjoy cable-free mirroring and management on the same Wi-Fi.">首次配对完成后，日常使用无需反复插拔数据线。</p>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div class="step-index">STEP 01</div>
+          <h3 data-zh="信任电脑并开启开发者模式" data-en="Trust &amp; Developer Mode">信任电脑并开启开发者模式</h3>
+          <p data-zh="用数据线连接一次并信任此电脑，在 iPhone「设置 → 隐私与安全性 → 开发者模式」中打开开关。" data-en="Connect via USB once, tap Trust This Computer, and enable Developer Mode in iPhone Settings.">用数据线连接一次并信任此电脑，在 iPhone「设置 → 隐私与安全性 → 开发者模式」中打开开关。</p>
+        </div>
+        <div class="step">
+          <div class="step-index">STEP 02</div>
+          <h3 data-zh="点击「USB 启用无线配对」" data-en="Enable Wi-Fi Pairing">点击「USB 启用无线配对」</h3>
+          <p data-zh="在左侧「iOS 无线配对」面板点一次按钮即可静默保存配对记录；iOS 27+ 也支持开启反向配对广播。" data-en="Click Enable Wi-Fi Pairing (USB) once to save the pairing record silently. iOS 27+ also supports PairableHost.">在左侧「iOS 无线配对」面板点一次按钮即可静默保存配对记录；iOS 27+ 也支持开启反向配对广播。</p>
+        </div>
+        <div class="step">
+          <div class="step-index">STEP 03</div>
+          <h3 data-zh="拔线后直接点击 [iOS-W]" data-en="Unplug &amp; pick [iOS-W]">拔线后直接点击 [iOS-W]</h3>
+          <p data-zh="保持手机和电脑在同一局域网，拔线后即可无线投屏、触控、截图、浏览文件、管理应用与查看实时日志。" data-en="Keep both devices on the same Wi-Fi, unplug, and select [iOS-W] for full wireless mirroring and management.">保持手机和电脑在同一局域网，拔线后即可无线投屏、触控、截图、浏览文件、管理应用与查看实时日志。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts">
+      <div class="section-head center">
+        <h2 data-zh="快捷键" data-en="Keyboard Shortcuts">快捷键</h2>
+      </div>
+      <div class="shortcut-list">
+        <div class="shortcut">
+          <kbd>Ctrl+Shift+M</kbd>
+          <span data-zh="精简 / 完整 UI" data-en="Compact / Full UI">精简 / 完整 UI</span>
+        </div>
+        <div class="shortcut">
+          <kbd>Ctrl+Shift+F</kbd>
+          <span data-zh="仅远程桌面" data-en="Mirror-Only Mode">仅远程桌面</span>
+        </div>
+        <div class="shortcut">
+          <kbd>Esc</kbd>
+          <span data-zh="退出悬浮窗" data-en="Exit Mirror-Only">退出悬浮窗</span>
+        </div>
+        <div class="shortcut">
+          <kbd>F5 / Ctrl+R</kbd>
+          <span data-zh="刷新设备列表" data-en="Refresh Devices">刷新设备列表</span>
+        </div>
+        <div class="shortcut">
+          <kbd>Ctrl+Shift+S</kbd>
+          <span data-zh="保存截图" data-en="Save Screenshot">保存截图</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-row">
+      <div>© 2026 <a href="https://github.com/yhongm" target="_blank" rel="noreferrer">yhongm</a> · <span data-zh="MIT 开源协议" data-en="MIT License">MIT 开源协议</span></div>
+      <div class="foot-links">
+        <a href="https://github.com/yhongm/WinDroidAssistant" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/yhongm/WinDroidAssistant/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/Genymobile/scrcpy" target="_blank" rel="noreferrer">scrcpy</a>
+        <a href="https://github.com/jkcoxson/idevice" target="_blank" rel="noreferrer">idevice</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const root = document.documentElement;
+    const langBtn = document.getElementById('langBtn');
+    const themeBtn = document.getElementById('themeBtn');
+    const switchBtns = document.querySelectorAll('.switch-btn');
+    const shotWin = document.getElementById('shot-win');
+    const shotMac = document.getElementById('shot-mac');
+    const winCaption = document.getElementById('winCaption');
+
+    let lang = 'zh';
+    function applyLang(next) {
+      lang = next;
+      root.lang = next === 'zh' ? 'zh-CN' : 'en';
+      langBtn.textContent = next === 'zh' ? 'EN' : '中文';
+      document.querySelectorAll('[data-zh]').forEach((el) => {
+        el.innerHTML = el.dataset[next];
+      });
+    }
+
+    langBtn.addEventListener('click', () => applyLang(lang === 'zh' ? 'en' : 'zh'));
+
+    themeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      root.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'light' ? '☾' : '☀';
+    });
+
+    switchBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        switchBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.shot;
+        shotWin.classList.toggle('hidden', target !== 'win');
+        shotMac.classList.toggle('hidden', target !== 'mac');
+        winCaption.textContent = target === 'win'
+          ? 'WinDroidAssistant — Windows'
+          : 'WinDroidAssistant — macOS';
+      });
+    });
+  </script>
+</body>
+</html>

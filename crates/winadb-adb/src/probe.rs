@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use winadb_domain::{
-    BridgeError, DeviceDescriptor, DeviceSerial, DeviceState, ErrorCode, PerformanceMetrics,
-    ProcessInfo,
+    BridgeError, DeviceDescriptor, DevicePlatform, DeviceSerial, DeviceState, ErrorCode,
+    PerformanceMetrics, ProcessInfo,
 };
 
 pub fn parse_devices(output: &str) -> Result<Vec<DeviceDescriptor>, BridgeError> {
@@ -54,6 +54,7 @@ fn parse_device_line(line: &str) -> Result<DeviceDescriptor, BridgeError> {
     Ok(DeviceDescriptor {
         serial: DeviceSerial::new(serial)?,
         state,
+        platform: DevicePlatform::Android,
         product,
         model,
         device,

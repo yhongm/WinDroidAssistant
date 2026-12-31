@@ -10,7 +10,7 @@ Write-Host '[1/3] Build WinDroidAssistant Release...' -ForegroundColor Cyan
 cargo build --manifest-path (Join-Path $root 'Cargo.toml') -p WinDroidAssistant --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host '[2/3] Ensure bundled adb and DLLs...' -ForegroundColor Cyan
+Write-Host '[2/3] Ensure bundled adb, DLLs, and ffmpeg...' -ForegroundColor Cyan
 $adbFiles = @('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll')
 $missing = $adbFiles | Where-Object { -not (Test-Path (Join-Path $releaseDir $_)) }
 if ($missing.Count -gt 0) {
@@ -22,6 +22,17 @@ if ($missing.Count -gt 0) {
         }
     } else {
         throw "Missing adb files in $releaseDir ($($missing -join ', ')) and no Android platform-tools found."
+    }
+}
+
+$ffmpegTarget = Join-Path $releaseDir 'ffmpeg.exe'
+if (-not (Test-Path $ffmpegTarget)) {
+    $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($ffmpegCmd -and (Test-Path $ffmpegCmd.Source)) {
+        Copy-Item $ffmpegCmd.Source -Destination $ffmpegTarget -Force
+        Write-Host "Bundled ffmpeg from $($ffmpegCmd.Source)" -ForegroundColor Green
+    } else {
+        throw 'ffmpeg.exe not found in PATH or target\release. Install ffmpeg first to bundle iOS HEVC decoding.'
     }
 }
 

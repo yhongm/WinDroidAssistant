@@ -445,6 +445,7 @@ impl AdbTransport for ProcessAdbTransport {
 
         Ok(DeviceOverview {
             serial: serial.clone(),
+            platform: winadb_domain::DevicePlatform::Android,
             model: prop("ro.product.model").or(descriptor.model),
             manufacturer,
             brand: prop("ro.product.brand"),

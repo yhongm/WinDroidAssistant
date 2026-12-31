@@ -171,12 +171,14 @@ fn contains_serial(devices: &[DeviceDescriptor], serial: &DeviceSerial) -> bool 
 }
 
 fn same_link(previous: &DeviceDescriptor, current: &DeviceDescriptor) -> bool {
-    previous.state == current.state && previous.transport_id == current.transport_id
+    previous.state == current.state
+        && previous.platform == current.platform
+        && previous.transport_id == current.transport_id
 }
 
 #[cfg(test)]
 mod tests {
-    use winadb_domain::DeviceState;
+    use winadb_domain::{DevicePlatform, DeviceState};
 
     use super::*;
 
@@ -196,6 +198,7 @@ mod tests {
         DeviceDescriptor {
             serial: serial(value),
             state,
+            platform: DevicePlatform::Android,
             product: None,
             model: None,
             device: None,

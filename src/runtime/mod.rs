@@ -1,6 +1,7 @@
 mod apps;
 mod devices;
 mod files;
+mod ios;
 mod logcat;
 mod mirror;
 mod overview;
@@ -51,6 +52,16 @@ pub enum Command {
         port: u16,
         code: String,
     },
+    ScanIosWifi,
+    PairIosViaUsb(String),
+    StartIosPairableHost,
+    StopIosPairableHost,
+    PairIosRemote {
+        host: String,
+        port: u16,
+        pin: String,
+    },
+    SubmitIosRemotePin(String),
     StartQrPairing {
         service_name: String,
         code: String,
@@ -105,6 +116,14 @@ pub enum Event {
     AdbReady {
         path: String,
         version: String,
+    },
+    IosEnvironment(winadb_ios::IosEnvironment),
+    IosWifiServices(Vec<winadb_ios::DiscoveredRpService>),
+    IosPairingWaitingPin(bool),
+    IosPairableHostState {
+        active: bool,
+        pin: Option<String>,
+        info: Option<String>,
     },
     Devices(DeviceSnapshot),
     Overview(Box<DeviceOverview>),
@@ -206,6 +225,11 @@ pub(super) struct MirrorSession {
     pub(super) serial: DeviceSerial,
 }
 
+pub(super) struct IosMirrorSession {
+    pub(super) cancellation: CancellationToken,
+    pub(super) control: mpsc::Sender<MirrorInput>,
+}
+
 pub(super) struct Backend {
     pub(super) transport: Arc<ProcessAdbTransport>,
     pub(super) registry: DeviceRegistry,
@@ -217,12 +241,16 @@ pub(super) struct Backend {
     pub(super) mirror_launch_seq: u64,
     pub(super) mirror_launch_cancel: Option<CancellationToken>,
     pub(super) mirror: Option<MirrorSession>,
+    pub(super) ios_mirror: Option<IosMirrorSession>,
     pub(super) mirror_prefs: (Option<u32>, u32),
     pub(super) qr_pairing: Option<CancellationToken>,
     pub(super) refresh_in_flight: Arc<AtomicBool>,
     pub(super) overview_in_flight: Arc<AtomicBool>,
     pub(super) shell: Option<ShellSessionHandle>,
     pub(super) logcat: Option<ShellSessionHandle>,
+    pub(super) ios_logcat: Option<CancellationToken>,
+    pub(super) ios_pairable_host: Option<CancellationToken>,
+    pub(super) ios_pair_pin_tx: Option<tokio::sync::oneshot::Sender<String>>,
     pub(super) frames: Arc<Mutex<FrameSlot>>,
     pub(super) internal_tx: mpsc::UnboundedSender<InternalMsg>,
     pub(super) events: mpsc::Sender<Event>,
@@ -303,6 +331,7 @@ async fn run(
         mirror_launch_seq: 0,
         mirror_launch_cancel: None,
         mirror: None,
+        ios_mirror: None,
         mirror_prefs: (
             Some(ScrcpySessionPlan::DEFAULT_MAX_SIZE),
             ScrcpySessionPlan::DEFAULT_BIT_RATE,
@@ -312,12 +341,23 @@ async fn run(
         overview_in_flight: Arc::new(AtomicBool::new(false)),
         shell: None,
         logcat: None,
+        ios_logcat: None,
+        ios_pairable_host: None,
+        ios_pair_pin_tx: None,
         frames,
         internal_tx,
         events,
         context,
     };
     backend.spawn_refresh_devices(false);
+    {
+        let events_env = backend.events.clone();
+        let ctx_env = backend.context.clone();
+        tokio::spawn(async move {
+            let env = winadb_ios::probe_environment().await;
+            emit(&events_env, &ctx_env, Event::IosEnvironment(env)).await;
+        });
+    }
 
     let mut poll = tokio::time::interval(DEVICE_POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -353,6 +393,16 @@ impl Backend {
             Command::Connect { host, port } => self.spawn_connect(host, port),
             Command::DisconnectSelected => self.spawn_disconnect_selected(),
             Command::Pair { host, port, code } => self.spawn_pair(host, port, code),
+            Command::ScanIosWifi => self.spawn_scan_ios_wifi(),
+            Command::PairIosViaUsb(udid) => self.spawn_pair_ios_via_usb(udid),
+            Command::StartIosPairableHost => self.start_ios_pairable_host(),
+            Command::StopIosPairableHost => self.stop_ios_pairable_host(),
+            Command::PairIosRemote { host, port, pin } => {
+                self.spawn_pair_ios_remote(host, port, pin);
+            }
+            Command::SubmitIosRemotePin(pin) => {
+                self.submit_ios_remote_pin(pin);
+            }
             Command::StartQrPairing { service_name, code } => {
                 self.start_qr_pairing(service_name, code);
             }

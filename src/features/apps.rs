@@ -27,14 +27,15 @@ impl WinAdbApp {
             {
                 self.send(Command::ListApps);
             }
-            if icon_button(
-                ui,
-                Icon::Upload,
-                lang.tr("安装 APK", "Install APK"),
-                compact,
-                None,
-            )
-            .clicked()
+            if !self.is_selected_ios()
+                && icon_button(
+                    ui,
+                    Icon::Upload,
+                    lang.tr("安装 APK", "Install APK"),
+                    compact,
+                    None,
+                )
+                .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("APK", &["apk"])
                     .pick_file()

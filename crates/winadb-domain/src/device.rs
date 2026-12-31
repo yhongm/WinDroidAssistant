@@ -143,10 +143,32 @@ impl DeviceState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePlatform {
+    #[default]
+    Android,
+    Ios,
+}
+
+impl DevicePlatform {
+    #[must_use]
+    pub const fn is_android(self) -> bool {
+        matches!(self, Self::Android)
+    }
+
+    #[must_use]
+    pub const fn is_ios(self) -> bool {
+        matches!(self, Self::Ios)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeviceDescriptor {
     pub serial: DeviceSerial,
     pub state: DeviceState,
+    #[serde(default)]
+    pub platform: DevicePlatform,
     pub product: Option<String>,
     pub model: Option<String>,
     pub device: Option<String>,
@@ -189,6 +211,8 @@ impl DeviceCapabilities {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeviceOverview {
     pub serial: DeviceSerial,
+    #[serde(default)]
+    pub platform: DevicePlatform,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
     pub android_version: Option<String>,

@@ -17,8 +17,8 @@ pub use apps::{
     ApplicationSnapshot, PackageName,
 };
 pub use device::{
-    AdbEndpoint, DeviceCapabilities, DeviceDescriptor, DeviceOverview, DeviceRecord, DeviceSerial,
-    DeviceSnapshot, DeviceState, DeviceTarget, MdnsService,
+    AdbEndpoint, DeviceCapabilities, DeviceDescriptor, DeviceOverview, DevicePlatform,
+    DeviceRecord, DeviceSerial, DeviceSnapshot, DeviceState, DeviceTarget, MdnsService,
 };
 pub use error::{BridgeError, ErrorCode};
 pub use files::{
@@ -111,6 +111,7 @@ mod tests {
         let descriptor = DeviceDescriptor {
             serial: DeviceSerial::new("emulator-5554").expect("valid serial"),
             state: DeviceState::Online,
+            platform: DevicePlatform::Android,
             product: None,
             model: None,
             device: None,
@@ -125,6 +126,7 @@ mod tests {
             descriptor: DeviceDescriptor {
                 serial: DeviceSerial::new("device").expect("valid serial"),
                 state: DeviceState::Online,
+                platform: DevicePlatform::Android,
                 product: None,
                 model: None,
                 device: None,

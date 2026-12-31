@@ -33,6 +33,12 @@ impl Backend {
             return;
         };
 
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            self.cancel_mirror_launch();
+            self.start_ios_mirror(target, max_size);
+            return;
+        }
+
         self.cancel_mirror_launch();
         self.stop_mirror_nonblocking();
 
@@ -107,6 +113,7 @@ impl Backend {
     }
 
     pub(super) fn stop_mirror_nonblocking(&mut self) {
+        self.stop_ios_mirror_nonblocking();
         let Some(session) = self.mirror.take() else {
             return;
         };
@@ -124,6 +131,7 @@ impl Backend {
     }
 
     pub(super) async fn stop_mirror_on_shutdown(&mut self) {
+        self.stop_ios_mirror_nonblocking();
         let Some(session) = self.mirror.take() else {
             return;
         };
@@ -137,6 +145,9 @@ impl Backend {
     }
 
     pub(super) fn send_mirror_input(&self, input: MirrorInput) {
+        if self.send_ios_mirror_input(input.clone()) {
+            return;
+        }
         let Some(session) = &self.mirror else { return };
         if let Err(error) = session.control.try_send(input) {
             warn!("mirror input dropped: {error}");

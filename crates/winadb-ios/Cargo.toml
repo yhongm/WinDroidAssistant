@@ -1,0 +1,35 @@
+[package]
+name = "winadb-ios"
+description = "Windows/cross-platform iOS device discovery, CoreDevice mirroring (DisplayServices), and HID control via idevice."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+idevice = { version = "0.1.69", default-features = false, features = [
+    "ring",
+    "usbmuxd",
+    "core_device",
+    "core_device_proxy",
+    "display_stream",
+    "rsd",
+    "tcp",
+    "tunnel_tcp_stack",
+    "syslog_relay",
+    "afc",
+    "installation_proxy",
+    "remote_pairing",
+    "mdns",
+] }
+mdns-sd = "0.23.1"
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+winadb-domain.workspace = true
+winadb-scrcpy.workspace = true
+
+[lints]
+workspace = true

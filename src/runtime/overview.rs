@@ -14,6 +14,10 @@ impl Backend {
         let Some(target) = self.require_online() else {
             return;
         };
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            self.spawn_load_ios_overview(target);
+            return;
+        }
         if self
             .overview_in_flight
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -110,6 +114,30 @@ impl Backend {
         let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::capture_ios_screenshot(Some(&serial)).await {
+                    Ok(png) => match decode_png(&png) {
+                        Ok((width, height, rgba)) => {
+                            emit(
+                                &events,
+                                &context,
+                                Event::Screenshot {
+                                    width,
+                                    height,
+                                    rgba,
+                                },
+                            )
+                            .await;
+                        }
+                        Err(detail) => emit(&events, &context, Event::Error(detail)).await,
+                    },
+                    Err(error) => emit(&events, &context, Event::Error(error)).await,
+                }
+            });
+            return;
+        }
         tokio::spawn(async move {
             match transport.capture_screenshot(&target.serial).await {
                 Ok(png) => match decode_png(&png) {

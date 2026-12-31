@@ -112,14 +112,15 @@ impl WinAdbApp {
                     {
                         self.send(Command::RefreshDevices);
                     }
-                    if icon_button(
-                        ui,
-                        Icon::QrCode,
-                        lang.tr("扫码无线连接", "QR Pair"),
-                        top_compact,
-                        Some(ACCENT),
-                    )
-                    .clicked()
+                    if !self.is_selected_ios()
+                        && icon_button(
+                            ui,
+                            Icon::QrCode,
+                            lang.tr("扫码无线连接", "QR Pair"),
+                            top_compact,
+                            Some(ACCENT),
+                        )
+                        .clicked()
                     {
                         self.open_qr_pairing(ctx);
                     }

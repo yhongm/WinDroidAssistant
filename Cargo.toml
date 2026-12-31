@@ -5,6 +5,7 @@ members = [
     "crates/winadb-adb",
     "crates/winadb-device",
     "crates/winadb-scrcpy",
+    "crates/winadb-ios",
 ]
 
 [workspace.package]
@@ -18,6 +19,7 @@ async-trait = "0.1.91"
 winadb-adb = { path = "crates/winadb-adb" }
 winadb-device = { path = "crates/winadb-device" }
 winadb-domain = { path = "crates/winadb-domain" }
+winadb-ios = { path = "crates/winadb-ios" }
 winadb-scrcpy = { path = "crates/winadb-scrcpy" }
 flate2 = "1.1.9"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -57,6 +59,7 @@ serde_json.workspace = true
 winadb-adb.workspace = true
 winadb-device.workspace = true
 winadb-domain.workspace = true
+winadb-ios.workspace = true
 winadb-scrcpy.workspace = true
 image.workspace = true
 rfd = "0.15.4"

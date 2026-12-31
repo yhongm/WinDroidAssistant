@@ -61,7 +61,11 @@ impl WinAdbApp {
                     {
                         self.show_right_workspace = false;
                     }
+                    let is_ios = self.is_selected_ios();
                     for (tab, icon, zh_label, en_label) in WORKSPACE_TABS {
+                        if is_ios && tab == WorkspaceTab::Shell {
+                            continue;
+                        }
                         let label = lang.tr(zh_label, en_label);
                         let selected = self.active_tab == tab;
                         let style = IconButtonStyle {
@@ -89,7 +93,13 @@ impl WinAdbApp {
                 ui.add_space(2.0);
 
                 // 当前激活的 Tab 窗口内容
-                match self.active_tab {
+                let effective_tab = if self.is_selected_ios() && self.active_tab == WorkspaceTab::Shell
+                {
+                    WorkspaceTab::Info
+                } else {
+                    self.active_tab
+                };
+                match effective_tab {
                     WorkspaceTab::Files => self.draw_files_panel(ui),
                     WorkspaceTab::Apps => self.draw_apps_panel(ui),
                     WorkspaceTab::Logcat => self.draw_logcat_panel(ui),
@@ -111,6 +121,11 @@ impl WinAdbApp {
             WorkspaceTab::Logcat if !self.logcat_running => {
                 self.send(Command::StartLogcat);
                 self.logcat_running = true;
+            }
+            WorkspaceTab::Files if self.entries.is_empty() => {
+                if let Ok(root) = winadb_domain::RemotePath::new("/") {
+                    self.send(Command::ListDir(root));
+                }
             }
             WorkspaceTab::Apps if self.apps.is_empty() => {
                 self.send(Command::ListApps);

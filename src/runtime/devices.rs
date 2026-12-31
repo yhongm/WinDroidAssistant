@@ -61,17 +61,40 @@ pub(super) fn decide_device_selection(
 }
 
 impl Backend {
-    pub(super) fn apply_device_list(&mut self, devices: Vec<DeviceDescriptor>) {
+    pub(super) fn apply_device_list(&mut self, mut devices: Vec<DeviceDescriptor>) {
+        // Preserve an actively mirrored wireless iOS device across transient mDNS
+        // misses so `devices.selected` stays intact and the UI never flips back
+        // to Android icons.
+        if let Some(target) = &self.selected
+            && winadb_ios::is_ios_serial(target.serial.as_str())
+            && self.ios_mirror.is_some()
+            && !devices.iter().any(|d| d.serial == target.serial)
+            && let Some(existing) = self
+                .registry
+                .snapshot()
+                .devices
+                .into_iter()
+                .find(|r| r.descriptor.serial == target.serial)
+        {
+            devices.push(existing.descriptor);
+        }
+
         let snapshot = self.registry.reconcile(devices);
         if let Some(target) = &self.selected
             && self.registry.current_online(target).is_none()
         {
-            self.selection_epoch.fetch_add(1, Ordering::SeqCst);
-            self.selected = None;
-            self.cancel_mirror_launch();
-            self.stop_mirror_nonblocking();
-            self.stop_shell_nonblocking();
-            self.stop_logcat_nonblocking();
+            // Keep an active wireless iOS mirror session alive across transient
+            // mDNS discovery misses; only tear it down when the stream itself ends.
+            let keep_ios_mirror = winadb_ios::is_ios_serial(target.serial.as_str())
+                && self.ios_mirror.is_some();
+            if !keep_ios_mirror {
+                self.selection_epoch.fetch_add(1, Ordering::SeqCst);
+                self.selected = None;
+                self.cancel_mirror_launch();
+                self.stop_mirror_nonblocking();
+                self.stop_shell_nonblocking();
+                self.stop_logcat_nonblocking();
+            }
         }
         self.emit_now(Event::Devices(snapshot));
 
@@ -126,8 +149,25 @@ impl Backend {
         let transport = Arc::clone(&self.transport);
         let tx = self.internal_tx.clone();
         let flag = Arc::clone(&self.refresh_in_flight);
+        let events = self.events.clone();
+        let context = self.context.clone();
         tokio::spawn(async move {
-            let devices = transport.list_devices().await;
+            let (android_res, ios_devices) = tokio::join!(
+                transport.list_devices(),
+                winadb_ios::discover_ios_devices()
+            );
+            if !silent {
+                let env = winadb_ios::probe_environment().await;
+                emit(&events, &context, Event::IosEnvironment(env)).await;
+            }
+            let devices = match android_res {
+                Ok(mut list) => {
+                    list.extend(ios_devices);
+                    Ok(list)
+                }
+                Err(_) if !ios_devices.is_empty() => Ok(ios_devices),
+                Err(err) => Err(err),
+            };
             if silent {
                 flag.store(false, Ordering::SeqCst);
             }
@@ -136,6 +176,7 @@ impl Backend {
     }
 
     pub(super) fn select_device(&mut self, serial: DeviceSerial) {
+        tracing::info!("select_device({}) called", serial.as_str());
         if self.registry.select(Some(serial.clone())).is_err() {
             // 新上线设备若尚未进入 registry，交由有限次重试等待其出现，避免死循环
             if self.pending_select_retries < MAX_PENDING_SELECT_RETRIES {
@@ -165,13 +206,26 @@ impl Backend {
         self.emit_now(Event::Devices(self.registry.snapshot()));
 
         if let Some(target) = self.selected.clone() {
-            self.emit_now(Event::Status(format!(
-                "已切换至 {}，正在加载设备信息与投屏…",
-                target.serial.as_str()
-            )));
-            self.spawn_initial_queries(target.serial, epoch);
-            let (max_size, bit_rate) = self.mirror_prefs;
-            self.start_mirror(max_size, bit_rate);
+            if winadb_ios::is_ios_serial(target.serial.as_str()) {
+                self.emit_now(Event::Status(format!(
+                    "已切换至 iOS 设备 {}，正在建立 CoreDevice 投屏…",
+                    target.serial.as_str()
+                )));
+                self.spawn_load_ios_overview(target.clone());
+                if let Ok(root) = winadb_domain::RemotePath::new("/") {
+                    self.spawn_list_dir(root);
+                }
+                let (max_size, _) = self.mirror_prefs;
+                self.start_ios_mirror(target, max_size);
+            } else {
+                self.emit_now(Event::Status(format!(
+                    "已切换至 {}，正在加载设备信息与投屏…",
+                    target.serial.as_str()
+                )));
+                self.spawn_initial_queries(target.serial, epoch);
+                let (max_size, bit_rate) = self.mirror_prefs;
+                self.start_mirror(max_size, bit_rate);
+            }
         } else {
             self.emit_now(Event::Error("设备当前不在线，无法操作".to_owned()));
         }
@@ -503,6 +557,7 @@ mod tests {
         DeviceDescriptor {
             serial: DeviceSerial::new(serial).expect("serial"),
             state,
+            platform: winadb_domain::DevicePlatform::Android,
             model: None,
             product: None,
             device: None,

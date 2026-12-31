@@ -34,6 +34,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        persist_window: std::env::var_os("WINADB_SAVE_WINDOW_SHOT").is_none(),
         ..Default::default()
     };
 

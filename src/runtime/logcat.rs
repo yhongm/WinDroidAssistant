@@ -3,6 +3,7 @@ use std::{
     time::Duration,
 };
 
+use tokio_util::sync::CancellationToken;
 use winadb_adb::AdbTransport;
 use winadb_domain::PackageName;
 
@@ -38,6 +39,35 @@ impl Backend {
             return;
         };
         self.stop_logcat_nonblocking();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let cancel = CancellationToken::new();
+            let cancel_clone = cancel.clone();
+            let events = self.events.clone();
+            let context = self.context.clone();
+            let serial = target.serial.as_str().to_owned();
+            let epoch = self.selection_epoch.load(Ordering::SeqCst);
+            let epoch_ref = Arc::clone(&self.selection_epoch);
+            self.ios_logcat = Some(cancel);
+            self.emit_now(Event::Status("iOS 日志流已开启 (syslog_relay)".to_owned()));
+            tokio::spawn(async move {
+                let events_cb = events.clone();
+                let ctx_cb = context.clone();
+                let res = winadb_ios::stream_ios_syslog(serial, cancel_clone, move |line| {
+                    if !super::SHUTTING_DOWN.load(Ordering::Relaxed)
+                        && events_cb.try_send(Event::Logcat(line)).is_ok()
+                    {
+                        ctx_cb.request_repaint();
+                    }
+                })
+                .await;
+                if let Err(err) = res
+                    && epoch_ref.load(Ordering::SeqCst) == epoch
+                {
+                    super::emit(&events, &context, Event::Error(err)).await;
+                }
+            });
+            return;
+        }
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
         let epoch_ref = Arc::clone(&self.selection_epoch);
         let delay = self.mirror_launch_cancel.is_some();
@@ -56,6 +86,9 @@ impl Backend {
     }
 
     pub(super) fn stop_logcat_nonblocking(&mut self) {
+        if let Some(cancel) = self.ios_logcat.take() {
+            cancel.cancel();
+        }
         if let Some(handle) = self.logcat.take() {
             tokio::spawn(async move {
                 let _ = handle.close().await;

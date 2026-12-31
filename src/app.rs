@@ -105,6 +105,15 @@ pub struct WinAdbApp {
     pub(crate) runtime: RuntimeHandle,
     pub(crate) adb_path: String,
     pub(crate) adb_version: String,
+    pub(crate) ios_env: Option<winadb_ios::IosEnvironment>,
+    pub(crate) ios_wifi_services: Vec<winadb_ios::DiscoveredRpService>,
+    pub(crate) ios_pair_host: String,
+    pub(crate) ios_pair_port: String,
+    pub(crate) ios_pair_pin: String,
+    pub(crate) ios_pairing_waiting_pin: bool,
+    pub(crate) ios_pairable_active: bool,
+    pub(crate) ios_pairable_pin: Option<String>,
+    pub(crate) ios_pairable_info: Option<String>,
     pub(crate) status: String,
     pub(crate) error: Option<String>,
     pub(crate) devices: DeviceSnapshot,
@@ -175,6 +184,9 @@ pub struct WinAdbApp {
     pub(crate) touch_down: bool,
     pub(crate) last_touch: Option<(u32, u32)>,
     pub(crate) last_overview_refresh: Instant,
+    window_shot_path: Option<std::path::PathBuf>,
+    window_shot_started: Instant,
+    window_shot_requested: bool,
 }
 
 impl WinAdbApp {
@@ -185,6 +197,15 @@ impl WinAdbApp {
             runtime,
             adb_path: String::new(),
             adb_version: String::new(),
+            ios_env: None,
+            ios_wifi_services: Vec::new(),
+            ios_pair_host: String::new(),
+            ios_pair_port: String::new(),
+            ios_pair_pin: String::new(),
+            ios_pairing_waiting_pin: false,
+            ios_pairable_active: false,
+            ios_pairable_pin: None,
+            ios_pairable_info: None,
             status: "正在定位 ADB…".to_owned(),
             error: None,
             devices: DeviceSnapshot::default(),
@@ -193,7 +214,7 @@ impl WinAdbApp {
             current_dir: RemotePath::new("/sdcard").expect("sdcard path"),
             entries: Vec::new(),
             path_edit: "/sdcard".to_owned(),
-            connect_input: "192.168.3.199:5555".to_owned(),
+            connect_input: String::new(),
             pair_host: String::new(),
             pair_port: "37099".to_owned(),
             pair_code: String::new(),
@@ -255,6 +276,10 @@ impl WinAdbApp {
             touch_down: false,
             last_touch: None,
             last_overview_refresh: Instant::now(),
+            window_shot_path: std::env::var_os("WINADB_SAVE_WINDOW_SHOT")
+                .map(std::path::PathBuf::from),
+            window_shot_started: Instant::now(),
+            window_shot_requested: false,
         };
         if let Some(storage) = creation.storage
             && let Some(raw) = storage.get_string(PREFS_STORAGE_KEY)
@@ -279,6 +304,15 @@ impl WinAdbApp {
             app.open_qr_pairing(&creation.egui_ctx);
         }
         app
+    }
+
+    pub(crate) fn is_selected_ios(&self) -> bool {
+        if let Some(s) = self.pending_select.as_ref().or(self.devices.selected.as_ref()) {
+            return winadb_ios::is_ios_serial(s.as_str());
+        }
+        self.overview
+            .as_ref()
+            .is_some_and(|o| o.platform == winadb_domain::DevicePlatform::Ios)
     }
 
     pub(crate) fn send(&self, command: Command) {
@@ -351,6 +385,28 @@ impl WinAdbApp {
                     self.adb_version = version;
                     self.status = "ADB 已就绪".to_owned();
                 }
+                Event::IosEnvironment(env) => {
+                    self.ios_env = Some(env);
+                }
+                Event::IosWifiServices(services) => {
+                    self.ios_wifi_services = services;
+                }
+                Event::IosPairingWaitingPin(waiting) => {
+                    self.ios_pairing_waiting_pin = waiting;
+                }
+                Event::IosPairableHostState { active, pin, info } => {
+                    self.ios_pairable_active = active;
+                    if let Some(p) = pin {
+                        self.ios_pairable_pin = Some(p);
+                    } else if !active {
+                        self.ios_pairable_pin = None;
+                    }
+                    if let Some(i) = info {
+                        self.ios_pairable_info = Some(i);
+                    } else if !active {
+                        self.ios_pairable_info = None;
+                    }
+                }
                 Event::Devices(snapshot) => {
                     let changed = snapshot.selected != prev_selected;
                     if snapshot.selected.is_some() && snapshot.selected == self.pending_select {
@@ -373,6 +429,16 @@ impl WinAdbApp {
                     if changed && self.devices.selected.is_some() {
                         if !self.mirror_running {
                             self.mirror_connecting = true;
+                        }
+                        if self.is_selected_ios() {
+                            if self.active_tab == WorkspaceTab::Shell {
+                                self.active_tab = WorkspaceTab::Info;
+                            }
+                            if self.current_dir.as_str() == "/sdcard" {
+                                self.current_dir = RemotePath::new("/").expect("root path");
+                                self.path_edit = "/".to_owned();
+                            }
+                            self.show_wm_controls = false;
                         }
                         let active = self.active_tab;
                         self.ensure_tab_data_started(active);
@@ -559,6 +625,39 @@ impl WinAdbApp {
             self.status = "正在截取设备屏幕…".to_owned();
         }
     }
+
+    fn handle_window_shot(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.window_shot_path.clone() else {
+            return;
+        };
+        if self.window_shot_started.elapsed() < Duration::from_secs(1) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(
+                1520.0, 900.0,
+            )));
+        }
+        if !self.window_shot_requested {
+            let elapsed = self.window_shot_started.elapsed();
+            let ready = (self.decoded_seen >= 2 && elapsed >= Duration::from_secs(2))
+                || elapsed >= Duration::from_secs(8);
+            if ready {
+                self.window_shot_requested = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            }
+        }
+        let image = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = image {
+            let [w, h] = image.size;
+            let bytes = image.as_raw();
+            let _ = image::save_buffer(&path, bytes, w as u32, h as u32, image::ColorType::Rgba8);
+            self.window_shot_path = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
 }
 
 impl eframe::App for WinAdbApp {
@@ -614,6 +713,7 @@ impl eframe::App for WinAdbApp {
         if chrome.dialogs {
             self.draw_dialogs(ctx);
         }
+        self.handle_window_shot(ctx);
         let active = self.mirror_running
             || self.mirror_connecting
             || self.logcat_running
@@ -652,5 +752,44 @@ fn append_capped(buffer: &mut String, chunk: &str) {
             drain += 1;
         }
         buffer.drain(..drain);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_tr_returns_matching_locale() {
+        assert_eq!(Language::Zh.tr("中文", "English"), "中文");
+        assert_eq!(Language::En.tr("中文", "English"), "English");
+    }
+
+    #[test]
+    fn persisted_prefs_roundtrip_with_language_and_empty_ip() {
+        let prefs = PersistedPrefs {
+            compact_ui: false,
+            show_left_sidebar: true,
+            show_right_workspace: true,
+            stream_max_size: Some(1280),
+            stream_bit_rate: 8_000_000,
+            mirror_zoom: MirrorZoom::Fit,
+            hide_system_apps: true,
+            connect_input: String::new(),
+            language: Language::En,
+        };
+        let json = serde_json::to_string(&prefs).expect("serialize prefs");
+        let parsed: PersistedPrefs = serde_json::from_str(&json).expect("deserialize prefs");
+        assert_eq!(parsed.language, Language::En);
+        assert_eq!(parsed.stream_max_size, Some(1280));
+        assert!(parsed.connect_input.is_empty());
+    }
+
+    #[test]
+    fn append_capped_preserves_utf8_boundaries() {
+        let mut buf = "你".repeat(MAX_LOG_CHARS / 3);
+        append_capped(&mut buf, "世界");
+        assert!(buf.len() <= MAX_LOG_CHARS);
+        assert!(buf.ends_with("世界"));
     }
 }

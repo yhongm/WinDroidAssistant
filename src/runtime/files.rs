@@ -16,9 +16,24 @@ impl Backend {
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
         let epoch_ref = Arc::clone(&self.selection_epoch);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                let result = winadb_ios::list_ios_dir(&serial, &path).await;
+                if epoch_ref.load(Ordering::SeqCst) == epoch {
+                    match result {
+                        Ok(entries) => {
+                            emit(&events, &context, Event::Directory { path, entries }).await
+                        }
+                        Err(err) => emit(&events, &context, Event::Error(err)).await,
+                    }
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             let result = transport.list_directory(&target.serial, &path).await;
             if epoch_ref.load(Ordering::SeqCst) == epoch {
@@ -42,10 +57,28 @@ impl Backend {
             return;
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
         let tx = self.internal_tx.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::push_ios_file(&serial, &local, &remote).await {
+                    Ok(()) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::TransferDone(format!("已上传 {}", remote.as_str())),
+                        )
+                        .await;
+                        let _ = tx.send(InternalMsg::ReloadDir(epoch, remote.parent()));
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             let cancel = CancellationToken::new();
             match transport
@@ -75,9 +108,26 @@ impl Backend {
         let Some(target) = self.require_online() else {
             return;
         };
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::pull_ios_file(&serial, &remote, &local).await {
+                    Ok(()) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::TransferDone(format!("已下载到 {}", local.display())),
+                        )
+                        .await;
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             let cancel = CancellationToken::new();
             match transport
@@ -102,10 +152,28 @@ impl Backend {
             return;
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
         let tx = self.internal_tx.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::create_ios_dir(&serial, &path).await {
+                    Ok(()) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::Status(format!("已创建 {}", path.as_str())),
+                        )
+                        .await;
+                        let _ = tx.send(InternalMsg::ReloadDir(epoch, path.parent()));
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             match transport.create_directory(&target.serial, &path).await {
                 Ok(()) => {
@@ -127,10 +195,28 @@ impl Backend {
             return;
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
         let tx = self.internal_tx.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::rename_ios_path(&serial, &from, &to).await {
+                    Ok(()) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::Status(format!("已重命名为 {}", to.as_str())),
+                        )
+                        .await;
+                        let _ = tx.send(InternalMsg::ReloadDir(epoch, from.parent()));
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             match transport.rename_entry(&target.serial, &from, &to).await {
                 Ok(()) => {
@@ -152,10 +238,28 @@ impl Backend {
             return;
         };
         let epoch = self.selection_epoch.load(Ordering::SeqCst);
-        let transport = Arc::clone(&self.transport);
         let events = self.events.clone();
         let context = self.context.clone();
         let tx = self.internal_tx.clone();
+        if winadb_ios::is_ios_serial(target.serial.as_str()) {
+            let serial = target.serial.as_str().to_owned();
+            tokio::spawn(async move {
+                match winadb_ios::delete_ios_path(&serial, &path).await {
+                    Ok(()) => {
+                        emit(
+                            &events,
+                            &context,
+                            Event::Status(format!("已删除 {}", path.as_str())),
+                        )
+                        .await;
+                        let _ = tx.send(InternalMsg::ReloadDir(epoch, path.parent()));
+                    }
+                    Err(err) => emit(&events, &context, Event::Error(err)).await,
+                }
+            });
+            return;
+        }
+        let transport = Arc::clone(&self.transport);
         tokio::spawn(async move {
             match transport.delete_file(&target.serial, &path).await {
                 Ok(()) => {

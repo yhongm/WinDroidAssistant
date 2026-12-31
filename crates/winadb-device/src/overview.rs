@@ -269,6 +269,7 @@ mod tests {
         DeviceDescriptor {
             serial: serial(value),
             state: DeviceState::Online,
+            platform: winadb_domain::DevicePlatform::Android,
             product: None,
             model: None,
             device: None,

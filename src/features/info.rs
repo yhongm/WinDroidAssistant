@@ -34,6 +34,7 @@ impl WinAdbApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if let Some(overview) = &self.overview {
+                    let is_ios = overview.platform.is_ios();
                     info_row(ui, lang.tr("型号", "Model"), overview.model.as_deref());
                     info_row(
                         ui,
@@ -48,30 +49,38 @@ impl WinAdbApp {
                     );
                     info_row(
                         ui,
-                        lang.tr("Android 版本", "Android Version"),
+                        if is_ios {
+                            lang.tr("系统版本", "OS Version")
+                        } else {
+                            lang.tr("Android 版本", "Android Version")
+                        },
                         overview.android_version.as_deref(),
                     );
-                    info_row(
-                        ui,
-                        lang.tr("API 级别", "API Level"),
-                        overview.api_level.map(|level| level.to_string()).as_deref(),
-                    );
+                    if !is_ios {
+                        info_row(
+                            ui,
+                            lang.tr("API 级别", "API Level"),
+                            overview.api_level.map(|level| level.to_string()).as_deref(),
+                        );
+                    }
                     info_row(
                         ui,
                         lang.tr("CPU 架构 (ABI)", "CPU ABI"),
                         overview.abi.as_deref(),
                     );
-                    info_row(
-                        ui,
-                        lang.tr("内核版本", "Kernel"),
-                        overview.kernel_version.as_deref(),
-                    );
-                    info_row(ui, lang.tr("SoC 芯片", "SoC"), overview.soc.as_deref());
-                    info_row(
-                        ui,
-                        lang.tr("CPU 核心数", "CPU Cores"),
-                        overview.cpu_cores.map(|cores| cores.to_string()).as_deref(),
-                    );
+                    if !is_ios {
+                        info_row(
+                            ui,
+                            lang.tr("内核版本", "Kernel"),
+                            overview.kernel_version.as_deref(),
+                        );
+                        info_row(ui, lang.tr("SoC 芯片", "SoC"), overview.soc.as_deref());
+                        info_row(
+                            ui,
+                            lang.tr("CPU 核心数", "CPU Cores"),
+                            overview.cpu_cores.map(|cores| cores.to_string()).as_deref(),
+                        );
+                    }
                     info_row(
                         ui,
                         lang.tr("当前电量", "Battery"),
@@ -80,55 +89,89 @@ impl WinAdbApp {
                             .map(|percent| format!("{percent}%"))
                             .as_deref(),
                     );
-                    info_row(
-                        ui,
-                        lang.tr("运行内存", "Memory"),
-                        overview.memory_total_kib.map(format_kib).as_deref(),
-                    );
-                    if let (Some(used), Some(total)) =
-                        (overview.storage_used_kib, overview.storage_total_kib)
-                    {
+                    if !is_ios {
                         info_row(
                             ui,
-                            lang.tr("内部存储", "Storage"),
-                            Some(&format!("{} / {}", format_kib(used), format_kib(total))),
+                            lang.tr("运行内存", "Memory"),
+                            overview.memory_total_kib.map(format_kib).as_deref(),
                         );
+                        if let (Some(used), Some(total)) =
+                            (overview.storage_used_kib, overview.storage_total_kib)
+                        {
+                            info_row(
+                                ui,
+                                lang.tr("内部存储", "Storage"),
+                                Some(&format!("{} / {}", format_kib(used), format_kib(total))),
+                            );
+                        }
                     }
                     info_row(
                         ui,
                         lang.tr("物理分辨率", "Physical Size"),
                         overview.screen_physical.as_deref(),
                     );
-                    info_row(
-                        ui,
-                        lang.tr("覆盖分辨率", "Override Size"),
-                        overview.screen_override.as_deref(),
-                    );
-                    info_row(
-                        ui,
-                        lang.tr("屏幕密度 (DPI)", "Density (DPI)"),
-                        overview.screen_density.as_deref(),
-                    );
-                    info_row(
-                        ui,
-                        lang.tr("字体缩放", "Font Scale"),
-                        overview.font_scale.as_deref(),
-                    );
-                    info_row(
-                        ui,
-                        lang.tr("Wi-Fi 网络", "Wi-Fi"),
-                        overview.wifi_ssid.as_deref(),
-                    );
-                    info_row(
-                        ui,
-                        lang.tr("IP 地址", "IP Address"),
-                        overview.ip_address.as_deref(),
-                    );
+                    if !is_ios {
+                        info_row(
+                            ui,
+                            lang.tr("覆盖分辨率", "Override Size"),
+                            overview.screen_override.as_deref(),
+                        );
+                        info_row(
+                            ui,
+                            lang.tr("屏幕密度 (DPI)", "Density (DPI)"),
+                            overview.screen_density.as_deref(),
+                        );
+                        info_row(
+                            ui,
+                            lang.tr("字体缩放", "Font Scale"),
+                            overview.font_scale.as_deref(),
+                        );
+                        info_row(
+                            ui,
+                            lang.tr("Wi-Fi 网络", "Wi-Fi"),
+                            overview.wifi_ssid.as_deref(),
+                        );
+                        info_row(
+                            ui,
+                            lang.tr("IP 地址", "IP Address"),
+                            overview.ip_address.as_deref(),
+                        );
+                    }
                     info_row(
                         ui,
                         lang.tr("MAC 地址", "MAC Address"),
                         overview.mac_address.as_deref(),
                     );
+                    if is_ios {
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        let unsupported = overview
+                            .android_version
+                            .as_deref()
+                            .and_then(|v| v.strip_prefix("iOS "))
+                            .and_then(|v| v.split('.').next())
+                            .and_then(|m| m.parse::<u32>().ok())
+                            .is_some_and(|major| major < 17);
+                        let (color, msg) = if unsupported {
+                            (
+                                egui::Color32::from_rgb(245, 198, 108),
+                                lang.tr(
+                                    "当前系统版本低于 iOS 17，不支持 CoreDevice 投屏与控制。",
+                                    "iOS version is below 17; CoreDevice mirroring & control require iOS 17+.",
+                                ),
+                            )
+                        } else {
+                            (
+                                MUTED,
+                                lang.tr(
+                                    "版本要求：支持 iOS 17 及以上版本（需开启「隐私与安全性 → 开发者模式」并信任此电脑）。",
+                                    "Compatibility: Requires iOS 17+ with Developer Mode enabled and computer trusted.",
+                                ),
+                            )
+                        };
+                        ui.label(RichText::new(msg).small().color(color));
+                    }
                 } else {
                     ui.label(
                         RichText::new(lang.tr(
